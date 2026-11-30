@@ -76,6 +76,25 @@ The repo is the source of truth — `~/.claude/skills/` is the deployed copy.
 
 ---
 
+## Behaviour evals
+
+`scripts/skill_evals.py` runs a real prompt headless and asserts which skill loads and which Bash commands are attempted. It is on demand, not part of pytest: every run costs API money and counts against the usage limit (about $0.06 per case on 2026-11-30).
+
+```bash
+uv run python scripts/skill_evals.py                          # the one case: add-memory
+uv run python scripts/skill_evals.py add-memory --runs 3      # check a suspected flake
+uv run python scripts/skill_evals.py add-memory --cut ' --detail slim'   # proves the eval fails without the rule
+```
+
+Run it after editing that skill. It tests the deployed copy in `~/.claude/skills`, so sync first.
+
+- Nothing real runs: a stub hook rewrites each stubbed command to canned output and denies the rest.
+- The child loads no user hooks, user `CLAUDE.md`, injected context or MCP servers, so a pass says nothing about behaviour that depends on them.
+- A rule the model follows anyway cannot be tested this way: cutting "search first" from `add-memory` changed nothing. Assert a detail it would not supply itself.
+- A model can word a command differently between runs; rerun with `--runs` before treating one failure as a regression.
+
+---
+
 ## Skill-tagged memories
 
 Tag a memory `skill-<name>` (e.g. `skill-stock-tracker`) and it is injected, by exact tag match, when the
