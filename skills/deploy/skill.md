@@ -3,9 +3,7 @@ name: deploy
 description: Deploy claude-hooks. Commit to main, run the unit gate, restart the hook server, then run the full suite (unit + integration) against the live server. Use when ready to ship a change to the running hooks.
 user-invocable: true
 updated: 2026-08-27
-repo: ~/workspace/claude-hooks/skills/deploy/skill.md
-deployed: ~/.claude/skills/deploy/skill.md
-note: Canonical copy is the repo one. `~/.claude/skills/deploy/skill.md` is a hand-copied deploy target (no sync script) — keep the two identical.
+repo: ~/workspace/claude-hooks/skills/deploy/SKILL.md
 ---
 
 Deploy `claude-hooks` to the running hook server.
@@ -100,7 +98,7 @@ The script (`set -euo pipefail` — any failure aborts it):
 1. **Unit gate** — `uv run python -m pytest tests/ -q -m "not integration"` from `~/workspace/claude-hooks`.
 2. **Restart the server** — `launchctl kill SIGTERM gui/$(id -u)/com.debaditya.claude-hooks-pipeline`.
    Graceful SIGTERM, deliberately **not** `kickstart -k` (task:ac5df3db —
-   `-k`'s faster kill path left `~/.claude/langgraph_checkpoints.db` throwing
+   `-k`'s faster kill path left the since-removed `~/.claude/langgraph_checkpoints.db` throwing
    "attempt to write a readonly database" on every subsequent request until the
    next restart). `KeepAlive=true` in the plist respawns the process the moment
    it exits, so no `launchctl start` is needed.

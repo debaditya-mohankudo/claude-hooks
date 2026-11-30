@@ -101,3 +101,11 @@ def test_scan_covers_columns_and_docs_and_writes_nothing(home):
 def test_report_lists_each_dead_name_once():
     out = c.render([c.Finding("dead", "path", "~/x", "memory:a"), c.Finding("dead", "path", "~/x", "memory:b")])
     assert "## dead: 1" in out and "memory:a, memory:b" in out
+
+
+def test_intentional_entry_covers_only_its_listed_location(tmp_path):
+    listed = tmp_path / "ok.tsv"
+    listed.write_text("# comment\nverb\tmac a b\tmemory:m\twhy\n")
+    found = [c.Finding("dead", "verb", "mac a b", w) for w in ("memory:m", "memory:m2")]
+    marked = c.mark_intentional(found, c.load_intentional(listed))
+    assert [f.section for f in marked] == ["intentional", "dead"]

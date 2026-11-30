@@ -10,7 +10,8 @@ Contract:
   files/docs columns are checked as paths, entries starting ~ or / only.
 - Valid names come from the live sources: the memory table, vault note names,
   `mac --help --json`, the MCP configs and each stdio server's list_tools.
-- Three sections. dead: does not resolve. variant: a link that differs from a
+- Four sections. intentional: dead, but listed with its location and a reason in
+  dead_refs_intentional.tsv; never counted by --strict. dead: does not resolve. variant: a link that differs from a
   slug only in case or _/-. unverified: cannot be decided here (harness server,
   unlistable server or CLI, path mentioned as removed).
 - A server declared only in a repo's .mcp.json is live for docs under that repo.
@@ -200,13 +201,37 @@ def scan(db: Path, docs: list[Path], known: Known) -> list[Finding]:
     return sorted(found, key=lambda f: (f.section, f.kind, f.name, f.where))
 
 
+INTENTIONAL = Path(__file__).with_name("dead_refs_intentional.tsv")
+
+
+def load_intentional(path: Path = INTENTIONAL) -> list[tuple[str, str, str, str]]:
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    return [tuple(line.split("\t")) for line in lines if line and not line.startswith("#")]
+
+
+def mark_intentional(findings: list[Finding], entries: list[tuple[str, str, str, str]]) -> list[Finding]:
+    """Move listed dead findings to `intentional`. A location ending in a slug matches that slug only."""
+    def reason(f: Finding) -> str | None:
+        for kind, name, where, why in entries:
+            hit = f.where == where if where.startswith("memory:") else where in f.where
+            if (f.section, f.kind, f.name) == ("dead", kind, name) and hit:
+                return why
+        return None
+
+    return [f if (why := reason(f)) is None else Finding("intentional", f.kind, f.name, f.where, why)
+            for f in findings]
+
+
 def render(findings: list[Finding]) -> str:
     grouped = collections.defaultdict(list)
     for f in findings:
         grouped[(f.section, f.kind, f.name, f.note)].append(f.where)
     home = str(Path.home())
     out = []
-    for section in ("dead", "variant", "unverified"):
+    for section in ("dead", "variant", "unverified", "intentional"):
         keys = sorted(k for k in grouped if k[0] == section)
         out.append(f"## {section}: {len(keys)}")
         for key in keys:
@@ -299,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     servers, scoped = mcp_servers(Path.home(), listing=not a.no_list_tools)
     known = Known(notes=vault_notes(a.vault), verbs=mac_verbs(), servers=servers, scoped=scoped)
-    findings = scan(a.db, default_docs() if a.docs is None else a.docs, known)
+    findings = mark_intentional(scan(a.db, default_docs() if a.docs is None else a.docs, known), load_intentional())
     print(render(findings))
     return 1 if a.strict and any(f.section == "dead" for f in findings) else 0
 

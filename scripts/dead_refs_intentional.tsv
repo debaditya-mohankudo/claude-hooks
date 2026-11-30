@@ -1,0 +1,18 @@
+# Dead references that are meant to be there (task:91ca95e0). Tab-separated:
+# kind, name, a substring of the location, why. A location not listed still reports as dead.
+verb	mac imessage text	skills/cli-search/SKILL.md	example of an alias that is not a verb
+verb	mac web weather	skills/cli-search/SKILL.md	counter-example
+verb	mac vault_rag smart_search	skills/vault-search/SKILL.md	says it is not used; the skill is locked
+verb	mac kitty remind	memory:kitty-timed-prompt-to-claude-tab	records that the verb does not exist
+verb	mac vault vault_keyword_hints	memory:vault-index-and-file-log-sqlite	records a removed verb
+mcp	mcp__claude-hooks__	memory:claude-hooks-db-ownership	history
+mcp	mcp__claude-hooks__	memory:mcp-dispatch-is-table-driven-domain-map	unused server code kept on purpose
+mcp	mcp__claude-hooks__	memory:sessions-db-session-summaries-stale	history
+mcp	mcp__memory__	/import-memory/SKILL.md	synced skill, not ours
+path	~/Downloads/eval_set.json	/skill-creator/SKILL.md	example file in a synced skill
+path	~/Downloads/NewMF_Data.xlsx	mf-rating/CLAUDE.md	user-downloaded input
+path	~/Downloads/Sanjaya_MutualFunds_Merged.xlsx	mf-rating/CLAUDE.md	user-downloaded input
+path	~/.config/digicert/accounts.json	digicert-mcp/CLAUDE.md	created by the user, outside the repo
+path	~/.config/digicert/cache.json	digicert-mcp/CLAUDE.md	created at runtime
+path	~/.config/digicert/logs.db	digicert-mcp/CLAUDE.md	created at runtime
+mcp	mcp__local-mac__	memory:cli-lookup-skill-as-intent-find-cli-as-address	history: names the retired tools

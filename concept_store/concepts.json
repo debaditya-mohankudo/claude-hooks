@@ -163,6 +163,30 @@
       "name": "db-schema-ddl-and-migrations",
       "related": []
     },
+    "dead-reference-checker": {
+      "confidence": 0.8,
+      "contracts": [
+        "Report only: the memory store is opened read-only and nothing is written.",
+        "Exit 0; with --strict, 1 when anything is dead.",
+        "Sections are dead, variant (case or _/- link difference), unverified (cannot be decided by a script) and intentional (dead but listed with location and reason in scripts/dead_refs_intentional.tsv; ignored by --strict)."
+      ],
+      "created_at": "2026-11-30T09:23:18.166019+00:00",
+      "description": "On-demand report of dead [[links]], related slugs, ~/ and /Users paths, mac verbs and mcp__ tool names across memories, CLAUDE.md files and skills.",
+      "evidence": [
+        "scripts/check_dead_refs.py:check_text",
+        "tests/test_check_dead_refs.py:test_scan_covers_columns_and_docs_and_writes_nothing"
+      ],
+      "invariants": [
+        "Valid names come from live sources (memory table, vault notes, mac --help --json, MCP list_tools), never a hand-kept list.",
+        "A server or CLI that cannot be listed yields unverified, never dead.",
+        "mac verbs are checked only inside code spans or fences, so a counter-example written in backticks is still reported.",
+        "An intentional entry covers only its listed location; the same name elsewhere still reports as dead."
+      ],
+      "last_validated": "2026-11-30T09:28:21.301289+00:00",
+      "module": "scripts/check_dead_refs.py",
+      "name": "dead-reference-checker",
+      "related": []
+    },
     "dispatcher-hook-event-routing": {
       "confidence": 0.97,
       "contracts": [
@@ -263,6 +287,27 @@
       "last_validated": "2026-10-30T04:47:17.158965+00:00",
       "module": "src/tools/find_cli_log.py",
       "name": "find-cli-hit-log",
+      "related": []
+    },
+    "friction-report": {
+      "confidence": 0.8,
+      "contracts": [],
+      "created_at": "2026-11-30T09:12:19.593024+00:00",
+      "description": "Weekly report of failed and refused tool calls from Claude Code transcripts, grouped by cause and compared with an earlier snapshot; run by the com.debaditya.claude-hooks-friction LaunchAgent (Mondays 09:00), output in ~/.claude/friction/report.md.",
+      "evidence": [
+        "scripts/friction_report.py:read_calls",
+        "scripts/friction_report.py:previous_snapshot",
+        "tests/test_friction_report.py",
+        "launchd/com.claude-hooks-friction.plist.template"
+      ],
+      "invariants": [
+        "A call is counted once by tool_use id: resumed and forked sessions copy earlier lines into new transcripts",
+        "Output of a chained or piped Bash call is credited to no command",
+        "Stored snapshots keep the classification rules of the day they were made, so a Change column across a CAUSES edit mixes rule drift with real change"
+      ],
+      "last_validated": "2026-11-30T09:12:19.593057+00:00",
+      "module": "scripts/friction_report.py",
+      "name": "friction-report",
       "related": []
     },
     "gates-commit-traceability": {
@@ -980,6 +1025,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-11-30T08:59:17.886423+00:00"
+    "updated_at": "2026-11-30T09:28:21.301506+00:00"
   }
 }
