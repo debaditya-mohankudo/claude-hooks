@@ -253,6 +253,21 @@ def test_search_multi_word_fallback(mem_db):
     assert result["count"] >= 1
 
 
+def test_search_fallback_ranks_by_words_matched_and_caps_slim(mem_db):
+    from tools.memory import handle_add
+    with patch("tools.memory.MEMORY_DB", str(mem_db)):
+        for i in range(18):
+            handle_add(f"zebra-only-{i}", "project", "zebra")
+        for i in range(5):
+            handle_add(f"quokka-only-{i}", "project", "quokka")
+        handle_add("both-words", "project", "zebra and quokka")
+        slim = handle_search(query="quokka zebra")
+        full = handle_search(query="quokka zebra", detail="full")
+    assert slim["results"][0]["name"] == "both-words"
+    assert (slim["count"], slim["total"]) == (20, 24)
+    assert full["count"] == 24
+
+
 def test_search_tags_source_global(mem_db):
     with patch("tools.memory.MEMORY_DB", str(mem_db)):
         result = handle_search(query="developer")
@@ -263,7 +278,7 @@ def test_search_default_is_slim(mem_db):
     with patch("tools.memory.MEMORY_DB", str(mem_db)):
         result = handle_search(query="developer")
     row = result["results"][0]
-    assert set(row) == {"id", "name", "type", "tags", "updated", "snippet"}
+    assert set(row) == {"name", "type", "updated", "snippet"}
 
 
 def test_search_full_returns_body(mem_db):

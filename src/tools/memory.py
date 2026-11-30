@@ -322,6 +322,7 @@ def _search_rows(query: str, type: str, con: sqlite3.Connection) -> list:
 
 
 _SNIPPET_CHARS = 120
+_SLIM_LIMIT = 20
 
 
 def _snippet(body: str | None) -> str:
@@ -342,11 +343,14 @@ def handle_search(query: str, type: str = "", detail: str = "slim") -> dict:
     Args:
         query:   Keyword(s) to search for (case-insensitive).
         type:    Optional filter by type (user/feedback/project/reference).
-        detail:  "slim" (default) returns id, name, type, tags, updated and a
-                 ~120-char body snippet per hit, with no body and no links;
-                 pick the relevant names, then call memory__get(name) for the
-                 full body and links. "full" returns every hit's whole body
-                 and links array (large: avoid unless you need all of them).
+        detail:  "slim" (default) returns name, type, updated date and a
+                 ~120-char body snippet for at most 20 hits, with no tags,
+                 body or links; pick the relevant names, then call
+                 memory__get(name) for the rest. "total" is set only when the
+                 multi-word fallback found more than 20 (each underlying query
+                 itself stops at its newest 20). "full" returns every hit's
+                 whole body and links array (large: avoid unless you need all
+                 of them).
     """
     if detail not in ("slim", "full"):
         return {"error": f"detail must be 'slim' or 'full', got {detail!r}"}
@@ -364,13 +368,20 @@ def handle_search(query: str, type: str = "", detail: str = "slim") -> dict:
                 for token in tokens:
                     for row in _search_rows(token, type, con):
                         seen.setdefault(row["id"], row)
-                rows = sorted(seen.values(), key=lambda r: r["updated"], reverse=True)
+
+                # Most words matched first, newest first among equals. Counted on the
+                # row itself: each per-word query above stops at its newest 20.
+                def words_matched(row: sqlite3.Row) -> int:
+                    text = f"{row['name']} {row['tags']} {row['body']}".lower()
+                    return sum(token.lower() in text for token in tokens)
+
+                rows = sorted(seen.values(), key=lambda r: (words_matched(r), r["updated"]), reverse=True)
 
     if detail == "slim":
         results = [
-            {"id": r["id"], "name": r["name"], "type": r["type"], "tags": r["tags"],
-             "updated": r["updated"], "snippet": _snippet(r["body"])}
-            for r in rows
+            {"name": r["name"], "type": r["type"], "updated": r["updated"][:10],
+             "snippet": _snippet(r["body"])}
+            for r in rows[:_SLIM_LIMIT]
         ]
     else:
         results = [dict(r) for r in rows]
@@ -383,10 +394,10 @@ def handle_search(query: str, type: str = "", detail: str = "slim") -> dict:
                     pass  # links table not created yet (no memory added since the feature shipped)
 
     _log.debug("handle_search query='%s' type=%s detail=%s → %d results", query, type, detail, len(results))
-    return {
-        "count": len(results),
-        "results": results,
-    }
+    out = {"count": len(results), "results": results}
+    if len(rows) > len(results):
+        out["total"] = len(rows)
+    return out
 
 
 def handle_list(type: str = "") -> dict:
