@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Weekly friction report (task:22b903da): Mondays 09:00, output in ~/.claude/friction/report.md.
+     Install: replace __UV__, __REPO__ and __HOME__, save as
+     ~/Library/LaunchAgents/com.debaditya.claude-hooks-friction.plist, then
+     launchctl bootstrap gui/$(id -u) <that file>. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.debaditya.claude-hooks-friction</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__UV__</string>
+    <string>run</string>
+    <string>python</string>
+    <string>scripts/friction_report.py</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>1</integer>
+    <key>Hour</key>
+    <integer>9</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/claude-hooks-friction.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/tmp/claude-hooks-friction.log</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>__HOME__</string>
+  </dict>
+</dict>
+</plist>
