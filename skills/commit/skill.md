@@ -16,16 +16,18 @@ repo's full suite instead and skip any step whose files it does not have.
 
 ## Simplify first
 
-Invoke the `simplify` skill on the pending diff before anything below. It
-runs its own four-agent review (reuse, simplification, efficiency, altitude)
-and applies what it finds directly — running it here, before the suite and
-the commit, means whatever it fixes lands in the same commit instead of
-needing a follow-up. Skip only if `simplify` was already run against this
-exact diff earlier in the session with nothing left uncommitted since.
+Review the pending diff for reuse, simplification, efficiency and altitude
+before anything below, so any fix lands in the same commit. How depends on
+the diff:
 
-Run the four review agents in sequence, not in parallel — a user preference
-to save budget, since the four passes together already cost more than
-running them one at a time serially.
+- **Small or simple** (a single-purpose change, docs, config): read it
+  yourself against those four angles and say that you did. No agents.
+- **Complex** (large, or spanning several modules): invoke the `simplify`
+  skill and run its four review agents in sequence, not in parallel, to save
+  budget.
+
+Skip only if this exact diff was already reviewed this way earlier in the
+session with nothing left uncommitted since.
 
 Simplify means simplify, not "simplify unless it breaks something": any
 change it applies must not introduce a regression or break an existing test.
