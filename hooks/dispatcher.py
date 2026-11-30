@@ -98,9 +98,8 @@ def _format_system_prompt(ctx: dict) -> str:
         lines.append("## Injected memories")
         for mem in ctx["memories"]:
             name   = mem.get("name", "?")
-            domain = mem.get("domain", "")
             body   = mem.get("body", "").strip()
-            lines.append(f"### {name} [{domain}]")
+            lines.append(f"### {name}")
             if mem.get("conflicts_with"):
                 lines.append(f"> conflicts with: {', '.join(mem['conflicts_with'])}")
             if body:
@@ -186,7 +185,7 @@ def _handle_user_prompt_submit(hook_input: dict) -> dict | None:
     # produced them (task:882d67fa) — task-framework owns that context now and
     # it is never pushed into the system prompt from here.
     memories_chars = sum(
-        len(m.get("name", "")) + len(m.get("domain", "")) + len(m.get("body", ""))
+        len(m.get("name", "")) + len(m.get("body", ""))
         for m in ctx.get("memories", [])
     )
     from src.tools.tokens import count_tokens

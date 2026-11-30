@@ -28,7 +28,7 @@ Gates are the one part of this system that isn't a suggestion. They sit in `PreT
 
 The gates for `imessage__send` and `mail__delete` have moved to [LocalMacMCP](https://github.com/debaditya-mohankudo/LocalMacMCP) — they live alongside the MCP tools they guard now, not here.
 
-The gates this repo still owns are the git-commit gates (one for Bash `git commit`, one for the `git__commit` MCP tool): they require every commit to reference a task, rather than trusting Claude's own claim that one exists.
+The gates this repo still owns are the git-commit gates (one for Bash `git commit`, one for the `git__commit` MCP tool): they require every commit to cite a task as `task:<id>`. They check only that the reference has that shape, not that the task exists or is active.
 
 ```text
 Bash(git commit -m "fix: ... task:27a9c6ed")
@@ -46,13 +46,13 @@ message body (or the file passed via -F), or activate a task first with
 tasks__set_active.
 ```
 
-It needs database access to resolve active tasks, so it stays as a small Python class rather than a YAML-declared gate like the ones that moved to LocalMacMCP.
+The Bash gate is a regex over the command, or over a file passed via `-F`; the `git__commit` gate requires a non-empty `task_id`. Neither reads a task store.
 
 ---
 
 ## claude-hooks, briefly
 
-Underneath the gates is a small FastAPI server that handles Claude Code's hook events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, plus `SessionStart`/`SessionEnd`) and runs them through one LangGraph pipeline. It injects relevant memories into every prompt and tracks which MCP tools get used so it can recommend the right one next time. Memories and tool-usage stats are persisted in SQLite stores under `~/.claude`, durable across restarts; per-session graph state is held in-process (MemorySaver) and rebuilt from the live server on demand. Either way, nothing above (gates, memory) depends on Claude's own context window to stay coherent.
+Underneath the gates is a small FastAPI server that handles Claude Code's hook events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, plus `SessionStart`/`SessionEnd`) and handles each one in a single dispatcher (`hooks/dispatcher.py`). It injects relevant memories into every prompt and records which MCP tools get used. Memories and tool-usage stats are persisted in SQLite stores under `~/.claude`, durable across restarts; per-session state is a plain in-process dict (`hooks/session_store.py`). Either way, nothing above (gates, memory) depends on Claude's own context window to stay coherent.
 
 **The full architecture** — components, design decisions, database inventory, the dispatcher flow: [Architecture](docs/ARCHITECTURE.md).
 
