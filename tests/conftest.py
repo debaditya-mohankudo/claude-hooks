@@ -296,3 +296,10 @@ def _isolate_memory_audit(tmp_path, monkeypatch):
     monkeypatch.setattr(_memory_audit, "AUDIT_DB", tmp_path / "memory_audit.sqlite")
     # mark() also writes memories.mismatch_count; keep that off the real store too.
     monkeypatch.setattr(_memory_audit, "MEMORY_DB", tmp_path / "audit_memory.sqlite")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_bash_audit(tmp_path, monkeypatch):
+    """No test may write into the real bash_audit table; it is never pruned (task:1d90c2be)."""
+    from src.tools import bash_audit
+    monkeypatch.setattr(bash_audit, "default_db", lambda: tmp_path / "bash_audit.sqlite")

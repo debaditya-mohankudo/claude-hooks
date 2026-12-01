@@ -186,6 +186,21 @@ CREATE INDEX IF NOT EXISTS find_cli_queries_session ON find_cli_queries(session_
 """
 
 
+# Every Bash command PreToolUse sees (task:1d90c2be). src/tools/bash_audit.py
+# creates it on connect and adds `cwd` to a table that predates the column.
+BASH_AUDIT_DDL = """
+CREATE TABLE IF NOT EXISTS bash_audit (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT,
+    command    TEXT,
+    blocked    INTEGER DEFAULT 0,
+    reason     TEXT,
+    ts         TIMESTAMP DEFAULT (datetime('now')),
+    cwd        TEXT
+)
+"""
+
+
 def migrate_tool_hints_db(conn: sqlite3.Connection) -> None:
     """Additive migrations for tool_hints.sqlite."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(mcp_tool_hints)")}

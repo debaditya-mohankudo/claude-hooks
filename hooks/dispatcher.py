@@ -625,7 +625,15 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
         return None
 
     tool_input = hook_input.get("tool_input") or {}
-    denied, reason = _gate_check(short_name, tool_input, session_id)
+    denied, reason = False, ""
+    try:
+        denied, reason = _gate_check(short_name, tool_input, session_id)
+    finally:
+        # Audit before the command runs, even if a gate raised (src/tools/bash_audit.py).
+        if short_name == "Bash":
+            from src.tools import bash_audit
+            bash_audit.record(session_id, tool_input.get("command") or "",
+                              hook_input.get("cwd", ""), denied, reason)
     if denied:
         log.info("PreTU deny: session=%s tool=%s reason=%s", session_id[:8], short_name, reason[:80])
         return {
