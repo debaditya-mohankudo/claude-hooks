@@ -31,6 +31,8 @@ For each changed `.py` file, look up stored concepts whose `module` matches.
 On disk the shape is `{"concepts": {"<slug>": {...}}, "meta": {...}}` — `concepts`
 is a **name-keyed map**. The `concept__list` tool's *response* wraps results in a
 list, which is why the snippet below iterates one; do not confuse the two.
+Those rows are slim (name, module, short description): invariants and contracts
+come only from `concept__get`.
 Hand-parsing goes wrong by calling `.values()`/`.items()` on the **top level**,
 which yields `"concepts"`/`"meta"` as if they were concepts — the fix is
 `raw["concepts"]`, not a different shape. That bug let task:da29c842 ship without
@@ -39,7 +41,10 @@ its concept-store update caught here, found by chance afterward.
 ```python
 concepts = mcp__taskfw__concept__list(repo="/Users/debaditya/workspace/claude-hooks")["concepts"]
 changed = [...]  # from git diff above
-hits = [c for c in concepts if c["module"] in changed]
+hits = [
+    mcp__taskfw__concept__get(repo="/Users/debaditya/workspace/claude-hooks", name=c["name"])["concept"]
+    for c in concepts if c["module"] in changed
+]
 ```
 
 For each hit, print:
