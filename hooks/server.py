@@ -143,13 +143,31 @@ async def _safe_json(request: Request) -> dict:
         return {}
 
 
+# settings.json gives every http hook a 2 s timeout; a handler that finishes later answered
+# a client that had already given up and failed open (task: log silent hook failures).
+HOOK_CLIENT_TIMEOUT_MS = 2000
+
+
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
-    """Log method, path, status, and elapsed ms for every request via the bare 'server' logger."""
+    """Log method, path, status, and elapsed ms for every request via the bare 'server' logger.
+    WARNING for a failure the client never sees: a response at or past the hook timeout, a 4xx/5xx,
+    or an exception. A server that is down logs nothing; that case shows as a gap in these rows."""
     t0 = time.perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        elapsed = int((time.perf_counter() - t0) * 1000)
+        _slog.error("HOOK FAILED %s %s raised after %dms", request.method, request.url.path, elapsed, exc_info=True)
+        raise
     elapsed = int((time.perf_counter() - t0) * 1000)
-    _slog.info("HTTP %s %s → %d  %dms", request.method, request.url.path, response.status_code, elapsed)
+    line = ("HTTP %s %s → %d  %dms", request.method, request.url.path, response.status_code, elapsed)
+    if request.url.path.startswith("/hook/") and elapsed >= HOOK_CLIENT_TIMEOUT_MS:
+        _slog.warning("HOOK TIMEOUT (client gave up, failed open): " + line[0], *line[1:])
+    elif response.status_code >= 400:
+        _slog.warning("HOOK ERROR RESPONSE: " + line[0], *line[1:])
+    else:
+        _slog.info(*line)
     return response
 
 
