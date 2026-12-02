@@ -2,8 +2,8 @@
 
 Called from client.py, which runs as a child of the Claude session and so
 inherits KITTY_WINDOW_ID / KITTY_LISTEN_ON. The long-running hook server has
-neither: for the PostToolUse "http" hook it passes `env`, built from the
-request headers (server.py _HEADER_ENV, task:90637166).
+neither: for an "http" hook it passes `env`, built from the request headers
+(hooks/effects.py HEADER_ENV, task:90637166, task:3f3870da).
 
 Contract:
 - Maps a hook event to one of three states (working / needs_input / waiting) and

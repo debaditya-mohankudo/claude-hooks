@@ -1,6 +1,6 @@
 """Mirror the current turn (prompt + final summary) for the kitty dashboard.
 
-Called from client.py next to dashboard_plan. UserPromptSubmit stores the
+Called from client.py, or from the server's local effects (hooks/effects.py), next to dashboard_plan. UserPromptSubmit stores the
 prompt and clears the summary; Stop stores the last assistant text, taken from
 the payload's last_assistant_message or else the transcript's last assistant
 entry. Hook-owned file (~/.claude/dashboard_turn.json, CLAUDE_DASHBOARD_TURN
@@ -9,13 +9,15 @@ overrides; =0 disables). Never raises, never blocks.
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 _DEFAULT = "~/.claude/dashboard_turn.json"
 
 
-def _path() -> Path | None:
-    p = os.environ.get("CLAUDE_DASHBOARD_TURN", _DEFAULT)
+def _path(env: Mapping[str, str] | None = None) -> Path | None:
+    env = os.environ if env is None else env
+    p = env.get("CLAUDE_DASHBOARD_TURN", _DEFAULT)
     return None if p == "0" else Path(p).expanduser()
 
 
@@ -45,9 +47,10 @@ def last_assistant_text(transcript: str) -> str:
     return last
 
 
-def update(event: str, payload: dict | None = None) -> None:
+def update(event: str, payload: dict | None = None, env: Mapping[str, str] | None = None) -> None:
+    """`env` is the session's environment; None means this process's own."""
     try:
-        path = _path()
+        path = _path(env)
         if path is None or not payload or event not in ("UserPromptSubmit", "Stop"):
             return
         try:

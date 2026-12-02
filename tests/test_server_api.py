@@ -516,3 +516,22 @@ class TestPostToolUseLocalEffects:
             "X-Hooks-Local-Effects": "1", "X-Kitty-Window-Id": "", "X-Kitty-Listen-On": "",
             "X-Claude-Dashboard-Plan": str(tmp / "plan.json")})
         assert calls == []
+
+
+# ---------------------------------------------------------------------------
+# Generic local-effects wrapper (hooks/effects.py) on every event route
+# ---------------------------------------------------------------------------
+
+class TestLocalEffectsWrapper:
+    @pytest.mark.parametrize("event", ["Stop", "SessionEnd", "SessionStart", "Notification"])
+    def test_effects_run_only_with_the_header(self, client, monkeypatch, event):
+        from hooks import effects
+        seen = []
+        monkeypatch.setattr(effects, "run", lambda ev, body, env: seen.append((ev, env)))
+        client.post(f"/hook/{event}", json={"session_id": "eff"})
+        client.post(f"/hook/{event}", json={"session_id": "eff"},
+                    headers={"X-Hooks-Local-Effects": "1", "X-Kitty-Window-Id": "7"})
+        assert seen == [(event, None), (event, {"KITTY_WINDOW_ID": "7"})]
+
+    def test_notification_route_fails_open(self, client):
+        assert client.post("/hook/Notification", content=b"not json").json() == {}

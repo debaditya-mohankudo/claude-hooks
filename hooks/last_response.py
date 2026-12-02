@@ -1,11 +1,12 @@
 """Keep the last assistant response in a plain file, overwritten on every Stop.
 
-Called from client.py. Text comes from the payload's last_assistant_message or
+Called from client.py or from the server's local effects (hooks/effects.py). Text comes from the payload's last_assistant_message or
 else the transcript's last assistant entry. Path is ~/.claude/last_response.md;
 CLAUDE_LAST_RESPONSE overrides it, =0 disables. Never raises, never blocks.
 """
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 from dashboard_turn import last_assistant_text
@@ -13,14 +14,16 @@ from dashboard_turn import last_assistant_text
 _DEFAULT = "~/.claude/last_response.md"
 
 
-def _path() -> Path | None:
-    p = os.environ.get("CLAUDE_LAST_RESPONSE", _DEFAULT)
+def _path(env: Mapping[str, str] | None = None) -> Path | None:
+    env = os.environ if env is None else env
+    p = env.get("CLAUDE_LAST_RESPONSE", _DEFAULT)
     return None if p == "0" else Path(p).expanduser()
 
 
-def update(event: str, payload: dict | None = None) -> None:
+def update(event: str, payload: dict | None = None, env: Mapping[str, str] | None = None) -> None:
+    """`env` is the session's environment; None means this process's own."""
     try:
-        path = _path()
+        path = _path(env)
         if path is None or event != "Stop" or not payload:
             return
         text = (payload.get("last_assistant_message")

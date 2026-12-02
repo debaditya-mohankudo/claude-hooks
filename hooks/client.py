@@ -11,8 +11,9 @@ every session's hook payload report whatever cwd the long-running server
 process happened to launch from). Fail-open: if server unreachable, exits 0
 with empty JSON.
 
-PreToolUse and PostToolUse are not registered through this client: settings.json
-POSTs them to the server as "http" hooks (docs/setup.md).
+Only SessionStart is registered through this client now: every other event is an
+"http" hook in settings.json, and the server does this file's local work through
+hooks/effects.py (docs/setup.md). An http SessionStart hook does not fire.
 
 Usage: python3 client.py <HookEvent>
 Events: UserPromptSubmit | PreToolUse | PostToolUse | Stop | SessionStart | SessionEnd

@@ -75,7 +75,7 @@ curl http://127.0.0.1:8766/health
 
 ## 4. Register the hooks in `~/.claude/settings.json`
 
-`PreToolUse` and `PostToolUse` are `http` hooks that POST straight to the FastAPI server. The other events call `client.py`, a thin HTTP wrapper (stdlib urllib, no curl/jq needed) that also does local work (kitty tab, dashboard files, last response) before posting. Add the following to your global Claude Code settings (the server also handles `SessionStart` and `SessionEnd`; register them the same way if you want them) (`~/.claude/settings.json`). Replace the path if you cloned to a different location.
+Every event except `SessionStart` is an `http` hook that POSTs straight to the FastAPI server, with the session's kitty and dashboard variables as headers (see the `PostToolUse` entry below; `UserPromptSubmit`, `Stop`, `SessionEnd` and `Notification` use the same `headers` and `allowedEnvVars`). `SessionStart` does not fire as an http hook (tested 2026-12-02), so it stays a `command` hook calling `client.py`, a thin HTTP wrapper (stdlib urllib, no curl/jq needed) that also does the local work (kitty tab, dashboard files, last response) before posting. Add the following to your global Claude Code settings (`~/.claude/settings.json`). Replace the path if you cloned to a different location.
 
 ```json
 {
@@ -84,8 +84,11 @@ curl http://127.0.0.1:8766/health
       {
         "hooks": [
           {
-            "type": "command",
-            "command": "/Users/<you>/workspace/claude-hooks/hooks/client.py UserPromptSubmit"
+            "type": "http",
+            "url": "http://127.0.0.1:8766/hook/UserPromptSubmit",
+            "timeout": 2,
+            "headers": { "X-Hooks-Local-Effects": "1", "X-Kitty-Window-Id": "$KITTY_WINDOW_ID" },
+            "allowedEnvVars": ["KITTY_WINDOW_ID"]
           }
         ]
       }
@@ -131,8 +134,11 @@ curl http://127.0.0.1:8766/health
       {
         "hooks": [
           {
-            "type": "command",
-            "command": "/Users/<you>/workspace/claude-hooks/hooks/client.py Stop"
+            "type": "http",
+            "url": "http://127.0.0.1:8766/hook/Stop",
+            "timeout": 2,
+            "headers": { "X-Hooks-Local-Effects": "1", "X-Kitty-Window-Id": "$KITTY_WINDOW_ID" },
+            "allowedEnvVars": ["KITTY_WINDOW_ID"]
           }
         ]
       }
@@ -141,7 +147,7 @@ curl http://127.0.0.1:8766/health
 }
 ```
 
-`client.py` enriches the payload with `CLAUDE_CWD` and POSTs it to the server. If the server is unreachable, times out (2 s) or errors, it prints `{}` and exits 0: the tool call is allowed and nothing is injected. There is no subprocess fallback. The `PreToolUse` and `PostToolUse` `http` hooks fail open the same way (connection refused or non-2xx never blocks the call), but the failure shows only in `claude --debug` output, not in `hook_logs`. If you move the server off port 8766, change both URLs too: `CLAUDE_HOOKS_SERVER` affects only `client.py`. The `PostToolUse` headers carry the session's kitty and dashboard variables, so the server can paint the tab and mirror the plan; without `X-Hooks-Local-Effects: 1` it does neither. The server also links a Bash `git commit` to its `task:<id>`s by running `taskfw-backfill` (`hooks/commit_link.py`; override the path with `CLAUDE_HOOKS_BACKFILL_BIN`), so no separate commit hook is registered.
+The JSON examples above show only `KITTY_WINDOW_ID`; the full set is the eight variables in `HEADER_ENV` (`hooks/effects.py`), and an unlisted one just reaches the server empty. `client.py` (now `SessionStart` only) enriches the payload with `CLAUDE_CWD` and POSTs it to the server; the `http` hooks get the same fallback from an `X-Claude-Cwd` header. If the server is unreachable, times out (2 s) or errors, `client.py` prints `{}` and exits 0: the call is allowed and nothing is injected. There is no subprocess fallback. The `http` hooks fail open the same way (connection refused or non-2xx never blocks the call), but the failure shows only in `claude --debug` output, not in `hook_logs`. If you move the server off port 8766, change both URLs too: `CLAUDE_HOOKS_SERVER` affects only `client.py`. The headers carry the session's kitty and dashboard variables, so the server (through the generic `hooks/effects.py` wrapper that every hook route goes through) can paint the tab, mirror the plan and the turn, and save the last response; without `X-Hooks-Local-Effects: 1` it does none of that. The server also links a Bash `git commit` to its `task:<id>`s by running `taskfw-backfill` (`hooks/commit_link.py`; override the path with `CLAUDE_HOOKS_BACKFILL_BIN`), so no separate commit hook is registered.
 
 ---
 

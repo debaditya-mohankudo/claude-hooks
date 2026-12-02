@@ -60,9 +60,9 @@ and nothing here can check it — that file is the source of truth for it.
 | Notification `idle_prompt` | waiting (`◆`, blue) | waiting |
 | SessionEnd | cleared | done |
 
-In production both tool events are `http` hooks that skip `client.py`. `PreToolUse`
-sets no tab state; `PostToolUse` is painted by the server from the session's kitty
-variables, sent as headers (`hooks/server.py` `_HEADER_ENV`).
+In production every event but `SessionStart` is an `http` hook that skips `client.py`. `PreToolUse`
+sets no tab state; the rest are painted by the server from the session's kitty
+variables, sent as headers (`hooks/effects.py` `HEADER_ENV`).
 
 `done` exists only in taskfw and only means *the session ended*; claude-hooks
 expresses that by clearing the tab. claude-hooks keeps `needs_input` as a

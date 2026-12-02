@@ -1,6 +1,6 @@
 """FastAPI hook server — persistent process replacing per-invocation subprocess dispatcher.
 
-Routes: POST /hook/{event} for UserPromptSubmit | PreToolUse | PostToolUse | Stop | SessionStart | SessionEnd
+Routes: POST /hook/{event} for UserPromptSubmit | PreToolUse | PostToolUse | Stop | SessionStart | SessionEnd | Notification
 State:  hooks/session_store.py — a per-session dict, in-process, lost on a server restart
         (task:31fb711d removed the LangGraph graph and its MemorySaver checkpointer).
 Launch: uvicorn hooks.server:app --host 127.0.0.1 --port 8766
@@ -28,6 +28,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from hooks import effects
 from src.logger import get_logger, setup
 
 log = get_logger(__name__)
@@ -100,6 +101,21 @@ async def _run_hook(fn, body: dict):
     return await run_in_threadpool(_run_serialised, str(body.get("session_id") or ""), fn, body)
 
 
+def _with_effects(event: str, fn, env: dict | None, body: dict):
+    effects.run(event, body, env)
+    return fn(body)
+
+
+async def _run_event(request: Request, event: str, fn):
+    """The one wrapper every hook route goes through: parse the body, apply client.py's
+    cwd fallback, run the local effects the session asked for (hooks/effects.py), then
+    the event's handler, serialised per session. Returns (body, handler result)."""
+    body = await _safe_json(request)
+    env = effects.session_env(request.headers)
+    effects.prepare(body, env)
+    return body, await _run_hook(partial(_with_effects, event, fn, env), body)
+
+
 app = FastAPI(lifespan=lifespan)
 
 
@@ -148,8 +164,7 @@ async def user_prompt_submit(request: Request):
     server_memory timeline.
     All lc.* node logs write immediately to claude_hooks.sqlite via SQLiteHandler.
     """
-    body = await _safe_json(request)
-    result = await _run_hook(_user_prompt_submit_sync, body)
+    _, result = await _run_event(request, "UserPromptSubmit", _user_prompt_submit_sync)
     return JSONResponse(content=result or {})
 
 
@@ -178,36 +193,8 @@ async def pre_tool_use(request: Request):
     write immediately to claude_hooks.sqlite via SQLiteHandler.
     """
     from hooks.dispatcher import _handle_pre_tool_use
-    body = await _safe_json(request)
-    result = await _run_hook(_handle_pre_tool_use, body)
+    _, result = await _run_event(request, "PreToolUse", _handle_pre_tool_use)
     return JSONResponse(content=result or {})
-
-
-# The PostToolUse "http" hook has no client.py process, so the server does that
-# process's local work from the session env the hook sends as headers
-# (docs/setup.md). Only when it asks: a client.py POST has already done it.
-_LOCAL_EFFECTS_HEADER = "x-hooks-local-effects"
-_HEADER_ENV = {
-    "x-kitty-window-id": "KITTY_WINDOW_ID",
-    "x-kitty-listen-on": "KITTY_LISTEN_ON",
-    "x-taskfw-task-id": "TASKFW_TASK_ID",
-    "x-claude-kitty-status": "CLAUDE_KITTY_STATUS",
-    "x-claude-dashboard-plan": "CLAUDE_DASHBOARD_PLAN",
-}
-
-
-def _session_env(request: Request) -> dict | None:
-    """The session's env from the headers, or None if no local work was asked for.
-    Never falls back to the server's own env. An empty header is an unset var, so it is left out."""
-    if request.headers.get(_LOCAL_EFFECTS_HEADER) != "1":
-        return None
-    return {var: v for header, var in _HEADER_ENV.items() if (v := request.headers.get(header))}
-
-
-def _local_effects(event: str, body: dict, env: dict) -> None:
-    from hooks import dashboard_plan, kitty_status
-    kitty_status.update(event, body, env)
-    dashboard_plan.update(event, body, env)
 
 
 @app.post("/hook/PostToolUse")
@@ -215,7 +202,7 @@ async def post_tool_use(request: Request):
     """PostToolUse hook — runs the dispatcher's side effects, then the log_tool_usage node (a plain call, not a graph node).
 
     Registered as an "http" hook, so the kitty tab and dashboard plan are done here
-    first (_local_effects). A Bash `git commit` is linked to its tasks
+    first (hooks/effects.py). A Bash `git commit` is linked to its tasks
     (commit_link) as a background task: it spawns git and taskfw-backfill, so it
     stays out of the dispatcher's per-session lock and the hook's 2 s timeout.
 
@@ -226,15 +213,12 @@ async def post_tool_use(request: Request):
     from the nudge or skill-memory side effects — which return early, so log_tool_usage
     is skipped for that call. Records the call to the server_memory timeline.
     """
-    body = await _safe_json(request)
-    result = await _run_hook(partial(_post_tool_use_sync, env=_session_env(request)), body)
+    body, result = await _run_event(request, "PostToolUse", _post_tool_use_sync)
     from hooks import commit_link
     return JSONResponse(content=result or {}, background=BackgroundTask(commit_link.link, body))
 
 
-def _post_tool_use_sync(body: dict, env: dict | None = None):
-    if env is not None:
-        _local_effects("PostToolUse", body, env)
+def _post_tool_use_sync(body: dict):
     from hooks.dispatcher import _handle_post_tool_use
     result = _handle_post_tool_use(body)
     try:
@@ -256,17 +240,15 @@ async def stop(request: Request):
     chime once per turn (hooks/stop_effects.py).
     """
     from hooks.dispatcher import _handle_stop
-    body = await _safe_json(request)
-    result = await _run_hook(_handle_stop, body)
+    _, result = await _run_event(request, "Stop", _handle_stop)
     return JSONResponse(content=result or {})
 
 
 @app.post("/hook/SessionStart")
 async def session_start(request: Request):
     """SessionStart hook — logs each new or resumed session."""
-    body = await _safe_json(request)
     from hooks.dispatcher import _handle_session_start
-    await _run_hook(_handle_session_start, body)
+    await _run_event(request, "SessionStart", _handle_session_start)
     return JSONResponse(content={})
 
 
@@ -277,8 +259,7 @@ async def session_end(request: Request):
     This is the correct place to reclaim session storage (fires once when the
     session ends, unlike Stop which fires every turn). Always returns {}.
     """
-    body = await _safe_json(request)
-    await _run_hook(_session_end_sync, body)
+    body, _ = await _run_event(request, "SessionEnd", _session_end_sync)
     _session_locks.pop(str(body.get("session_id") or ""), None)
     return JSONResponse(content={})
 
@@ -291,6 +272,13 @@ def _session_end_sync(body: dict):
         server_memory.record_session_end(body.get("session_id", ""), body.get("reason", ""))
     except Exception as exc:
         log.warning("server_memory: record_session_end failed: %s", exc)
+
+
+@app.post("/hook/Notification")
+async def notification(request: Request):
+    """Notification hook — local effects only (the kitty tab goes to needs_input); no handler."""
+    await _run_event(request, "Notification", lambda body: None)
+    return JSONResponse(content={})
 
 
 @app.get("/health")
