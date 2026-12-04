@@ -317,12 +317,12 @@ def _search_rows(query: str, type: str, con: sqlite3.Connection) -> list:
     if type:
         sql += " AND type = ?"
         params.append(type)
-    sql += " ORDER BY updated DESC LIMIT 20"
+    sql += " ORDER BY updated DESC"  # no LIMIT: the cut comes after ranking (task:8f66281d)
     return con.execute(sql, params).fetchall()
 
 
 _SNIPPET_CHARS = 120
-_SLIM_LIMIT = 20
+_SEARCH_LIMIT = 20
 
 
 def _snippet(body: str | None) -> str:
@@ -331,7 +331,7 @@ def _snippet(body: str | None) -> str:
     return flat if len(flat) <= _SNIPPET_CHARS else flat[:_SNIPPET_CHARS].rstrip() + "…"
 
 
-def handle_search(query: str, type: str = "", detail: str = "slim") -> dict:
+def handle_search(query: str, type: str = "", detail: str = "slim", limit: int = _SEARCH_LIMIT) -> dict:
     """Search memories by keyword across name, tags, and body.
 
     Slug normalization: underscores and hyphens are stripped before matching
@@ -344,16 +344,17 @@ def handle_search(query: str, type: str = "", detail: str = "slim") -> dict:
         query:   Keyword(s) to search for (case-insensitive).
         type:    Optional filter by type (user/feedback/project/reference).
         detail:  "slim" (default) returns name, type, updated date and a
-                 ~120-char body snippet for at most 20 hits, with no tags,
-                 body or links; pick the relevant names, then call
-                 memory__get(name) for the rest. "total" is set only when the
-                 multi-word fallback found more than 20 (each underlying query
-                 itself stops at its newest 20). "full" returns every hit's
-                 whole body and links array (large: avoid unless you need all
-                 of them).
+                 ~120-char body snippet, with no tags, body or links; pick the
+                 relevant names, then call memory__get(name) for the rest.
+                 "full" returns each hit's whole body and links array.
+        limit:   Most hits to return, for either detail (default 20). "total"
+                 is set when more matched; after the multi-word fallback it
+                 counts rows matching any one of the words.
     """
     if detail not in ("slim", "full"):
         return {"error": f"detail must be 'slim' or 'full', got {detail!r}"}
+    if limit < 1:
+        return {"error": f"limit must be at least 1, got {limit}"}
     with open_db(MEMORY_DB) as con:
         con.row_factory = sqlite3.Row
         _ensure_schema(con)
@@ -369,8 +370,7 @@ def handle_search(query: str, type: str = "", detail: str = "slim") -> dict:
                     for row in _search_rows(token, type, con):
                         seen.setdefault(row["id"], row)
 
-                # Most words matched first, newest first among equals. Counted on the
-                # row itself: each per-word query above stops at its newest 20.
+                # Most words matched first, newest first among equals.
                 def words_matched(row: sqlite3.Row) -> int:
                     text = f"{row['name']} {row['tags']} {row['body']}".lower()
                     return sum(token.lower() in text for token in tokens)
@@ -381,10 +381,10 @@ def handle_search(query: str, type: str = "", detail: str = "slim") -> dict:
         results = [
             {"name": r["name"], "type": r["type"], "updated": r["updated"][:10],
              "snippet": _snippet(r["body"])}
-            for r in rows[:_SLIM_LIMIT]
+            for r in rows[:limit]
         ]
     else:
-        results = [dict(r) for r in rows]
+        results = [dict(r) for r in rows[:limit]]
         if results:
             with open_db(MEMORY_DB) as con:
                 try:

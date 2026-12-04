@@ -265,7 +265,34 @@ def test_search_fallback_ranks_by_words_matched_and_caps_slim(mem_db):
         full = handle_search(query="quokka zebra", detail="full")
     assert slim["results"][0]["name"] == "both-words"
     assert (slim["count"], slim["total"]) == (20, 24)
-    assert full["count"] == 24
+    assert (full["count"], full["total"]) == (20, 24)
+
+
+@pytest.mark.parametrize("detail", ["slim", "full"])
+@pytest.mark.parametrize("query", ["zebra", "quokka zebra"])  # direct match, per-word fallback
+def test_search_limit_cuts_after_ranking_every_match(mem_db, query, detail):
+    """task:8f66281d — the best hit is the oldest of 31, so any earlier cut loses it."""
+    from tools.memory import handle_add
+    best = "zebra" if query == "zebra" else "zebra and quokka"
+    with patch("tools.memory.MEMORY_DB", str(mem_db)):
+        for i in range(30):
+            handle_add(f"newer-{i}", "project", "zebra")
+        handle_add("oldest", "project", best)
+        with sqlite3.connect(mem_db) as con:
+            con.execute("UPDATE memories SET updated = '2000-01-01 00:00:00' WHERE name = 'oldest'")
+        default = handle_search(query=query, detail=detail)
+        small = handle_search(query=query, detail=detail, limit=3)
+        big = handle_search(query=query, detail=detail, limit=50)
+    assert (default["count"], default["total"]) == (20, 31)
+    assert (small["count"], small["total"]) == (3, 31)
+    assert big["count"] == 31 and "total" not in big
+    # newest first on a direct match; most words matched first on the fallback
+    assert big["results"][-1 if query == "zebra" else 0]["name"] == "oldest"
+
+
+def test_search_rejects_limit_below_one(mem_db):
+    with patch("tools.memory.MEMORY_DB", str(mem_db)):
+        assert "error" in handle_search(query="developer", limit=0)
 
 
 def test_search_tags_source_global(mem_db):
