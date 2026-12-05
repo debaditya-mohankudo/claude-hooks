@@ -23,7 +23,10 @@ package UserPromptSubmitFlow {
                  * session_store (turn counter, prompt_id, Stop flags reset). */
         }
         action loadMemories {
-            doc /* LoadMemoriesNode scores MEMORY.sqlite against the prompt, except
+            doc /* Off by default: the step runs only when
+                 * config.memory_prompt_inject is set, otherwise memories is
+                 * empty and keywords are tokenised alone. When on,
+                 * LoadMemoriesNode scores MEMORY.sqlite against the prompt, except
                  * prompts of five words or fewer and machine messages
                  * (load_memories.skip_reason, task:beaee05c). The
                  * task-context pipeline that once sat beside it
