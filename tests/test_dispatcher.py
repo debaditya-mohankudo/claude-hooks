@@ -285,3 +285,19 @@ from dispatcher import _shell_commands
 def test_shell_commands_drops_quotes_comments_heredocs_and_redirects():
     command = "echo 'a; b' > out # c; d\ncat <<EOF\ngit add .\nEOF\nls && pwd"
     assert _shell_commands(command) == [["echo", "a; b"], ["cat"], ["ls"], ["pwd"]]
+
+
+def test_prompt_memory_retrieval_is_skipped_when_suspended(monkeypatch):
+    from hooks import dispatcher, session_store
+
+    def _fail(state):
+        raise AssertionError("retrieval ran while suspended")
+
+    monkeypatch.setattr(dispatcher, "config", dispatcher.config.model_copy(update={"memory_prompt_inject": False}))
+    monkeypatch.setattr(dispatcher, "_load_memories", _fail)
+    sid = f"{session_store.TEST_SESSION_PREFIX}suspended"
+    try:
+        ctx = dispatcher._run_user_prompt_turn("check the gold price trend today", sid, ".")
+    finally:
+        session_store.end(sid)
+    assert ctx["memories"] == [] and "gold" in ctx["keywords"]

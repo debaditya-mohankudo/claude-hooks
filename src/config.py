@@ -30,6 +30,11 @@ class _Config(BaseSettings):
     claude_db_dir: Path = Field(default=_CLAUDE_DIR_DEFAULT)
     memory_db: Path = Field(default=_CLAUDE_DIR_DEFAULT / "MEMORY.sqlite")
 
+    # Per-prompt memory retrieval on UserPromptSubmit, suspended: little benefit for its context cost.
+    # Skill-tagged injection and `mac memory search` are unaffected.
+    # Re-enable with CLAUDE_HOOKS_MEMORY_PROMPT_INJECT=1 (or flip this) and restart the hook server.
+    memory_prompt_inject: bool = Field(default=False)
+
     # Memory scoring tunables (override via CLAUDE_HOOKS_MEMORY_* env vars)
     memory_top_n: int = Field(default=3)
     memory_tag_weight: float = Field(default=3.0)

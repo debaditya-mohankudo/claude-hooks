@@ -120,6 +120,8 @@ def _format_system_prompt(ctx: dict) -> str:
 
 
 from hooks.user_context import render_user_context
+from langchain_learning.nodes._text_utils import tokenise
+from src.config import config
 
 
 _load_memories_node = None
@@ -147,7 +149,11 @@ def _run_user_prompt_turn(prompt: str, session_id: str, cwd: str) -> dict:
     """Open the turn in the session store and load its memories. Returns the turn context."""
     from hooks import session_store
     turn = session_store.begin_turn(session_id, prompt)
-    loaded = _load_memories({"prompt": prompt, "session_id": session_id})
+    if config.memory_prompt_inject:
+        loaded = _load_memories({"prompt": prompt, "session_id": session_id})
+    else:
+        # keywords still drive the user-context '## Relevant context' block.
+        loaded = {"memories": [], "keywords": list(set(tokenise(prompt.lower())))}
     return {**turn, **loaded, "session_id": session_id, "cwd": cwd}
 
 

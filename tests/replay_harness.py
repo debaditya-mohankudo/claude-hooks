@@ -83,6 +83,8 @@ def _isolated(snapshot: Path, as_of: datetime):
     logging.disable(logging.CRITICAL)  # the hook log is a live store too
     try:
         with mock.patch.object(dispatcher, "_load_memories_node", node), \
+             mock.patch.object(dispatcher, "config",
+                               dispatcher.config.model_copy(update={"memory_prompt_inject": True})), \
              mock.patch.object(_memory_scoring, "datetime", _Clock), \
              mock.patch.object(_memory_scoring, "record_memory_hits"), \
              mock.patch.object(_memory_audit, "record"), \

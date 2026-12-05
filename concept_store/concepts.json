@@ -734,6 +734,7 @@
         "tests/test_memory_audit.py:test_skipped_prompt_injects_nothing_and_is_audited"
       ],
       "invariants": [
+        "Retrieval runs on UserPromptSubmit only when src/config.memory_prompt_inject is true (default false); otherwise no audit row or hit count is written",
         "A skipped prompt still resets the prompt-injected set and does not age out carry-over history",
         "memory_audit.record is fail-open, so a new audit column needs an ALTER on existing databases, not only a DDL change"
       ],
