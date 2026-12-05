@@ -303,9 +303,9 @@ def score_memories(
     ({name, score, hits}) for the audit log; it never changes the result.
 
     After the initial keyword scoring pass, applies a graph-neighbour
-    boost: each high-scoring memory lifts its memory_links neighbours by
-    related_boost_factor × seed_score (see _link_boosts) and tags returned contradicting pairs with
-    `conflicts_with`. related_source="related" (or an unusable memory_links)
+    boost: each high-scoring memory lifts those memory_links neighbours that
+    hit a prompt term by related_boost_factor × seed_score (see _link_boosts)
+    and tags returned contradicting pairs with `conflicts_with`. related_source="related" (or an unusable memory_links)
     keeps the legacy `related`-column boost.
     """
     cfg = load_scoring_cfg()
@@ -333,7 +333,12 @@ def score_memories(
     graph_ok = boosts is not None
     if boosts is None:  # legacy source, or memory_links unusable
         boosts = _related_column_boosts(cfg, seed_pool, rows_by_name)
+    terms, pos = _bm25_cache["terms"], _bm25_cache["pos"]
     for name, (boost, row) in boosts.items():
+        # A link alone never injects: the neighbour must hit a prompt term itself.
+        i = pos.get(row["id"])
+        if i is None or not terms[i] & tokens:
+            continue
         if name in scored:
             prev_score, mem = scored[name]
             scored[name] = (prev_score + boost, mem)

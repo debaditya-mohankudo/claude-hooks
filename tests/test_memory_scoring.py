@@ -55,7 +55,7 @@ def test_old_memory_beyond_500_newer_rows_is_scored(mem_conn):
 
 
 def test_high_scorer_boosts_related_neighbour(mem_conn):
-    """A memory with no keyword match should appear if linked via related to a high scorer."""
+    """A neighbour linked via related to a high scorer appears beside it."""
     _insert(mem_conn, "gate-framework", tags="gate framework prereq", body="Gate ABC pattern", related="gate-prereq-tracking")
     _insert(mem_conn, "gate-prereq-tracking", tags="obscure-unrelated-zzz", body="obscure-unrelated-zzz")
 
@@ -93,16 +93,16 @@ def test_neighbour_boost_is_additive(mem_conn):
 def test_max_neighbours_per_seed_respected(mem_conn):
     """Only related_max_neighbours (2) neighbours per seed should be boosted.
 
-    Noise memories have no tag/body overlap, so they only appear via boost.
+    Neighbours hit one common term, too weak to score alone, so they only appear via boost.
     """
-    _insert(mem_conn, "seed", tags="gate", body="gate", related="n1,n2,n3")
-    _insert(mem_conn, "n1", tags="zzz", body="zzz")
-    _insert(mem_conn, "n2", tags="zzz", body="zzz")
-    _insert(mem_conn, "n3", tags="zzz", body="zzz")
+    _insert(mem_conn, "seed", tags="gate framework", body="gate", related="n1,n2,n3")
+    _insert(mem_conn, "n1", tags="gate", body="zzz")
+    _insert(mem_conn, "n2", tags="gate", body="zzz")
+    _insert(mem_conn, "n3", tags="gate", body="zzz")
 
-    cfg = {**_CFG, "related_max_neighbours": 2, "top_n": 10}
+    cfg = {**_CFG, "rare_term_df": 0, "related_max_neighbours": 2, "top_n": 10}
     with patch("langchain_learning.nodes._memory_scoring.load_scoring_cfg", return_value=cfg):
-        results = score_memories({"gate"}, mem_conn, top_n=10)
+        results = score_memories({"gate", "framework"}, mem_conn, top_n=10)
 
     names = [m["name"] for m in results]
     boosted = [n for n in ["n1", "n2", "n3"] if n in names]
@@ -154,13 +154,12 @@ def _run(con, tokens, **over):
         return score_memories(tokens, con, top_n=10)
 
 
-def test_link_neighbour_with_no_term_match_surfaces(link_conn):
+def test_link_neighbour_with_no_term_match_is_not_injected(link_conn):
     _insert(link_conn, "old-neighbour", tags="zzz", body="zzz")
     link_conn.execute("UPDATE memories SET updated='2020-01-01 00:00:00' WHERE name='old-neighbour'")
     _insert(link_conn, "seed", tags="gate", body="gate")
     _link(link_conn, "seed", "old-neighbour")
-    names = [m["name"] for m in _run(link_conn, {"gate"})]
-    assert "old-neighbour" in names
+    assert [m["name"] for m in _run(link_conn, {"gate"})] == ["seed"]
 
 
 def test_link_neighbours_chosen_by_prompt_match_not_order(link_conn):
@@ -176,11 +175,11 @@ def test_link_neighbours_chosen_by_prompt_match_not_order(link_conn):
 
 
 def test_hub_target_boost_is_capped(link_conn):
-    _insert(link_conn, "hub", tags="zzz", body="zzz")
+    _insert(link_conn, "hub", tags="gate", body="zzz")
     for i in range(5):
-        _insert(link_conn, f"seed{i}", tags="gate", body="gate")
+        _insert(link_conn, f"seed{i}", tags="gate door", body="gate")
         _link(link_conn, f"seed{i}", "hub")
-    order = [m["name"] for m in _run(link_conn, {"gate"}, related_boost_factor=0.5, related_target_cap=0.5)]
+    order = [m["name"] for m in _run(link_conn, {"gate", "door"}, rare_term_df=0, related_boost_factor=0.5, related_target_cap=0.5)]
     assert "hub" in order
     assert order.index("hub") > order.index("seed0")  # capped below every direct seed
 
@@ -222,18 +221,18 @@ def test_contradicting_pair_is_marked_and_not_boosted(link_conn):
 
 
 def test_related_source_related_keeps_legacy_behaviour(link_conn):
-    _insert(link_conn, "seed", tags="gate", body="gate", related="col-neighbour")
-    _insert(link_conn, "col-neighbour", tags="zzz", body="zzz")
-    _insert(link_conn, "link-neighbour", tags="zzz", body="zzz")
+    _insert(link_conn, "seed", tags="gate door", body="gate", related="col-neighbour")
+    _insert(link_conn, "col-neighbour", tags="gate", body="zzz")
+    _insert(link_conn, "link-neighbour", tags="gate", body="zzz")
     _link(link_conn, "seed", "link-neighbour")
-    names = [m["name"] for m in _run(link_conn, {"gate"}, related_source="related")]
+    names = [m["name"] for m in _run(link_conn, {"gate", "door"}, related_source="related", rare_term_df=0)]
     assert "col-neighbour" in names and "link-neighbour" not in names
 
 
 def test_missing_memory_links_table_falls_back_to_related_column(mem_conn):
-    _insert(mem_conn, "seed", tags="gate", body="gate", related="col-neighbour")
-    _insert(mem_conn, "col-neighbour", tags="zzz", body="zzz")
-    assert "col-neighbour" in [m["name"] for m in _run(mem_conn, {"gate"})]
+    _insert(mem_conn, "seed", tags="gate door", body="gate", related="col-neighbour")
+    _insert(mem_conn, "col-neighbour", tags="gate", body="zzz")
+    assert "col-neighbour" in [m["name"] for m in _run(mem_conn, {"gate", "door"}, rare_term_df=0)]
 
 
 # ---------------------------------------------------------------------------
