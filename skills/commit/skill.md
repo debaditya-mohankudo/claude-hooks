@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Commit changes with a task:<id> citation — the gate, the message shape, and what must be true before committing. Global skill; the suite, ontology and models/*.sysml steps apply only in repos that have them. Use when the user says /commit or asks to commit work.
+description: Commit changes with a task:<id> citation — the gate, the message shape, and what must be true before committing. Global skill; the suite and ontology steps apply only in repos that have them, and the model re-stamp only in repos with tests/test_model_provenance.py. Use when the user says /commit or asks to commit work.
 user-invocable: true
 ---
 
@@ -10,9 +10,10 @@ The commit is read later by someone with no memory of this session, who will bel
 
 Commit procedure, available in every repo.
 The `task:<id>` citation, the message shape and the commit link apply wherever
-taskfw runs. The suite command, the ontology carve-out and the two-commit
-`models/*.sysml` flow are task-framework's own: in another repo, run that
-repo's full suite instead and skip any step whose files it does not have.
+taskfw runs. The suite command and the ontology carve-out are task-framework's
+own: in another repo, run that repo's full suite instead and skip any step
+whose files it does not have. The two-commit `models/*.sysml` flow applies only
+to a repo that has `tests/test_model_provenance.py`.
 
 ## Simplify first
 
@@ -176,6 +177,9 @@ is harmless. A link that is missing is still recoverable:
 `python -m taskfw.backfill` re-derives every link from git history.
 
 ## Two commits when the diff touches modelled code
+
+Only in a repo that has `tests/test_model_provenance.py`. Without that file,
+skip this whole section: `.sysml` edits go in the one commit with the code.
 
 Do not predict the commit hash and do not amend. Commit in two passes, using
 the real hash of the first as the input to the second.
