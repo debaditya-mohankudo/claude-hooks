@@ -125,3 +125,71 @@ def test_result_never_raises_and_is_idempotent(db):
     assert tool_audit.record_result("s1", "Bash", "plain string", "t1") is False
     tool_audit.record_result("s1", "Bash", Bad(), "t2")      # must not raise
     assert tool_audit.record_result("s1", "Bash", {}, "t3", db="/nonexistent/dir/x.sqlite") is False
+
+
+# --- gate / decision / permission_mode (task:5b7e94cb) ---
+
+def _pre(tool, **kw):
+    from hooks import dispatcher
+    base = {"tool_name": tool, "session_id": "real-1", "tool_use_id": "t1", "tool_input": {}}
+    return dispatcher._handle_pre_tool_use({**base, **kw})
+
+
+def _row():
+    return tool_audit.handle_find()["rows"][0]
+
+
+def test_old_schema_db_migrates_and_still_records(db):
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE tool_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TIMESTAMP DEFAULT (datetime('now')), "
+              "session_id TEXT, tool_use_id TEXT, tool TEXT, input_json TEXT, cwd TEXT, blocked INTEGER DEFAULT 0, reason TEXT)")
+    c.execute("INSERT INTO tool_audit (session_id, tool) VALUES ('old', 'Read')")
+    c.commit(); c.close()
+    assert tool_audit.record("real-1", "Read", {}, permission_mode="auto") is not None
+    rows = tool_audit.handle_find()["rows"]
+    assert rows[0]["permission_mode"] == "auto" and rows[0]["decision"] == "none"
+    assert rows[1]["decision"] == "none" and rows[1]["permission_mode"] == ""
+
+
+def test_decision_per_path(db):
+    _pre("Read", permission_mode="auto")
+    assert (_row()["decision"], _row()["gate"], _row()["permission_mode"]) == ("none", "", "auto")
+    _pre("Bash", tool_input={"command": "ls"})
+    assert (_row()["decision"], _row()["gate"], _row()["blocked"]) == ("allow", "GitCommitGate", 0)
+    _pre("Bash", tool_input={"command": "git commit -m nope"})
+    assert (_row()["decision"], _row()["blocked"]) == ("deny", 1)
+
+
+def test_missing_permission_mode_stored_empty(db):
+    _pre("Read")
+    assert _row()["permission_mode"] == ""
+
+
+def test_raising_gate_is_error_not_none(db, monkeypatch):
+    from hooks import dispatcher
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(dispatcher, "_gate_check", boom)
+    with pytest.raises(RuntimeError):
+        _pre("Bash", tool_input={"command": "ls"})
+    assert _row()["decision"] == "error"
+
+
+def test_websearch_cache_hit_marked_denied(db, monkeypatch):
+    from src.tools import web_search_cache
+    monkeypatch.setattr(web_search_cache, "cached_hit_output",
+                        lambda *a, **k: {"permissionDecisionReason": "cached", "systemMessage": "m"})
+    _pre("WebSearch", tool_input={"query": "q"})
+    r = _row()
+    assert (r["decision"], r["gate"], r["blocked"]) == ("deny", "web_search_cache", 1)
+
+
+def test_unreviewed_filter(db):
+    tool_audit.record("real-1", "Read", {}, permission_mode="auto")
+    tool_audit.record("real-1", "Read", {}, permission_mode="dontAsk")
+    rid = tool_audit.record("real-1", "Bash", {}, permission_mode="dontAsk")
+    tool_audit.mark_decision(rid, "GitCommitGate", "allow")
+    rows = tool_audit.handle_find(unreviewed=True)["rows"]
+    assert [r["permission_mode"] for r in rows] == ["dontAsk"] and rows[0]["tool"] == "Read"
+    assert tool_audit.handle_find(unreviewed=True, mode="auto")["count"] == 1

@@ -602,7 +602,8 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
     # Record every tool before any early return below (src/tools/tool_audit.py).
     from src.tools import tool_audit
     audit_id = tool_audit.record(session_id, tool_name, hook_input.get("tool_input"),
-                                 hook_input.get("tool_use_id", ""), hook_input.get("cwd", ""))
+                                 hook_input.get("tool_use_id", ""), hook_input.get("cwd", ""),
+                                 permission_mode=hook_input.get("permission_mode") or "")
 
     # Built-in tools (e.g. Bash) are gated directly by tool_name; MCP tools are stripped.
     # Edit/Write/MultiEdit have no gate entry (hooks.gates.check no-ops for unregistered tool
@@ -627,6 +628,8 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
         cached = web_search_cache.cached_hit_output(session_id, hook_input.get("tool_input") or {})
         if cached:
             log.info("PreTU websearch cache hit: session=%s", session_id[:8])
+            tool_audit.mark_decision(audit_id, "web_search_cache", "deny",
+                                     cached["permissionDecisionReason"], blocked=True)
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -641,16 +644,24 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
 
     tool_input = hook_input.get("tool_input") or {}
     denied, reason = False, ""
+    from hooks.gates import GATES
+    gate_name = type(GATES[short_name]).__name__ if short_name in GATES else ""
     try:
         denied, reason = _gate_check(short_name, tool_input, session_id)
+    except Exception:
+        if gate_name:
+            tool_audit.mark_decision(audit_id, gate_name, "error")
+        raise
     finally:
         # Audit before the command runs, even if a gate raised (src/tools/bash_audit.py).
         if short_name == "Bash":
             from src.tools import bash_audit
             bash_audit.record(session_id, tool_input.get("command") or "",
                               hook_input.get("cwd", ""), denied, reason)
+    if gate_name:
+        tool_audit.mark_decision(audit_id, gate_name, "deny" if denied else "allow", reason if denied else "",
+                                 blocked=denied)
     if denied:
-        tool_audit.mark_blocked(audit_id, reason)
         log.info("PreTU deny: session=%s tool=%s reason=%s", session_id[:8], short_name, reason[:80])
         return {
             "hookSpecificOutput": {

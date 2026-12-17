@@ -212,9 +212,15 @@ CREATE TABLE IF NOT EXISTS tool_audit (
     input_json   TEXT,
     cwd          TEXT,
     blocked      INTEGER DEFAULT 0,
-    reason       TEXT
+    reason       TEXT,
+    permission_mode TEXT DEFAULT '',
+    gate         TEXT DEFAULT '',
+    decision     TEXT DEFAULT 'none'
 )
 """
+# Columns added after the first release (task:5b7e94cb); connect() ALTERs them into old tables.
+TOOL_AUDIT_NEW_COLUMNS = (("permission_mode", "TEXT DEFAULT ''"), ("gate", "TEXT DEFAULT ''"),
+                          ("decision", "TEXT DEFAULT 'none'"))
 TOOL_AUDIT_INDEX = "CREATE INDEX IF NOT EXISTS tool_audit_use ON tool_audit (session_id, tool_use_id)"
 
 # One outcome per PostToolUse (task:54b02910), paired to tool_audit on (session_id, tool_use_id).

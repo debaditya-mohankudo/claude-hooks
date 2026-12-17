@@ -17,10 +17,11 @@ import re
 import sqlite3
 from pathlib import Path
 
-from src.db.schema import TOOL_AUDIT_DDL, TOOL_AUDIT_INDEX, TOOL_AUDIT_RESULT_DDL
+from src.db.schema import TOOL_AUDIT_DDL, TOOL_AUDIT_INDEX, TOOL_AUDIT_NEW_COLUMNS, TOOL_AUDIT_RESULT_DDL
 from src.tools.bash_audit import _NAME, MASK, MAX_LIMIT, TEST_PREFIXES, _like, mask
 
 MAX_INPUT = 4096
+UNREVIEWED_MODES = ("bypassPermissions", "dontAsk", "acceptEdits")
 MAX_VALUE = 256     # per string; mask() is super-linear on long word runs, so cut before masking
 
 
@@ -33,6 +34,10 @@ def connect(db: Path | str | None = None) -> sqlite3.Connection:
     # 1 s: the PreToolUse http hook gives the whole request 2 s.
     conn = sqlite3.connect(str(db or default_db()), timeout=1)
     conn.execute(TOOL_AUDIT_DDL)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(tool_audit)")}
+    for col, decl in TOOL_AUDIT_NEW_COLUMNS:
+        if col not in have:
+            conn.execute(f"ALTER TABLE tool_audit ADD COLUMN {col} {decl}")
     conn.execute(TOOL_AUDIT_INDEX)
     conn.execute(TOOL_AUDIT_RESULT_DDL)
     return conn
@@ -65,7 +70,7 @@ def _input_text(tool_input) -> str:
 
 
 def record(session_id: str, tool: str, tool_input=None, tool_use_id: str = "", cwd: str = "",
-           db=None) -> int | None:
+           db=None, permission_mode: str = "") -> int | None:
     """Store one tool call. Returns the row id, or None if skipped or failed. Never raises."""
     if not tool or not session_id or session_id.startswith(TEST_PREFIXES):
         return None
@@ -74,8 +79,10 @@ def record(session_id: str, tool: str, tool_input=None, tool_use_id: str = "", c
         try:
             with conn:
                 cur = conn.execute(
-                    "INSERT INTO tool_audit (session_id, tool_use_id, tool, input_json, cwd) VALUES (?, ?, ?, ?, ?)",
-                    (session_id, tool_use_id or "", tool, _input_text(tool_input), cwd or ""))
+                    "INSERT INTO tool_audit (session_id, tool_use_id, tool, input_json, cwd, permission_mode) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (session_id, tool_use_id or "", tool, _input_text(tool_input), cwd or "",
+                     permission_mode or ""))
             return cur.lastrowid
         finally:
             conn.close()
@@ -138,7 +145,29 @@ def record_result(session_id: str, tool: str, tool_response=None, tool_use_id: s
         return False
 
 
-def mark_blocked(row_id: int | None, reason: str = "", db=None) -> None:
+def mark_decision(row_id: int | None, gate: str, decision: str, reason: str = "",
+                  blocked: bool = False, db=None) -> None:
+    """Record which hook gate ran and what it returned (allow/deny/error). Never raises.
+
+    decision stays 'none' for calls no gate of this repo looked at. It says nothing about
+    the harness's own permission decision, which hooks cannot see (task:5b7e94cb).
+    """
+    if row_id is None:
+        return
+    try:
+        conn = connect(db)
+        try:
+            with conn:
+                conn.execute("UPDATE tool_audit SET gate = ?, decision = ?, blocked = ?, reason = ? WHERE id = ?",
+                             (gate, decision, int(blocked), mask(reason or ""), row_id))
+        finally:
+            conn.close()
+    except Exception as exc:
+        from src.logger import get_logger
+        get_logger(__name__).warning("tool_audit: mark_decision failed: %s", exc)
+
+
+def mark_blocked(row_id: int | None, reason: str = "", db=None, gate: str = "") -> None:
     """Flag a recorded call as denied by a gate. Never raises."""
     if row_id is None:
         return
@@ -146,8 +175,8 @@ def mark_blocked(row_id: int | None, reason: str = "", db=None) -> None:
         conn = connect(db)
         try:
             with conn:
-                conn.execute("UPDATE tool_audit SET blocked = 1, reason = ? WHERE id = ?",
-                             (mask(reason or ""), row_id))
+                conn.execute("UPDATE tool_audit SET blocked = 1, reason = ?, gate = ?, decision = 'deny' WHERE id = ?",
+                             (mask(reason or ""), gate, row_id))
         finally:
             conn.close()
     except Exception as exc:
@@ -156,7 +185,8 @@ def mark_blocked(row_id: int | None, reason: str = "", db=None) -> None:
 
 
 def handle_find(search: str = "", tool: str = "", since: str = "", session: str = "",
-                blocked: bool = False, unpaired: bool = False, limit: int = 50, db=None) -> dict:
+                blocked: bool = False, unpaired: bool = False, unreviewed: bool = False,
+                mode: str = "", limit: int = 50, db=None) -> dict:
     """Audited tool calls, newest first.
 
     Args:
@@ -167,6 +197,10 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
         blocked: Only calls a hook gate denied.
         unpaired: Only calls with no recorded outcome (not denied by a gate). A failed or
                   interrupted call also lands here: PostToolUse does not fire for it.
+        unreviewed: Only calls no hook of this repo reviewed (decision none) made in a
+                  permission mode where that matters: UNREVIEWED_MODES, or the comma-separated
+                  `mode` override. In default/auto/plan the harness reviews, so they are baseline.
+        mode:    Comma-separated permission modes for `unreviewed`.
         limit:   Max rows (default 50, max 1000).
     """
     clauses, params = [], []
@@ -187,6 +221,10 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
     if unpaired:
         clauses.append("blocked = 0 AND NOT EXISTS (SELECT 1 FROM tool_audit_result r "
                        "WHERE r.session_id = tool_audit.session_id AND r.tool_use_id = tool_audit.tool_use_id)")
+    if unreviewed:
+        modes = [m.strip() for m in mode.split(",") if m.strip()] or list(UNREVIEWED_MODES)
+        clauses.append(f"decision = 'none' AND permission_mode IN ({','.join('?' * len(modes))})")
+        params.extend(modes)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     conn = connect(db)
     try:
@@ -195,7 +233,7 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
             return {"error": f"unreadable --since {since!r}; use YYYY-MM-DD[ HH:MM[:SS]]"}
         rows = conn.execute(
             "SELECT id, datetime(ts, 'localtime') AS ts, session_id, tool_use_id, tool, cwd, input_json, "
-            f"blocked, reason FROM tool_audit {where} ORDER BY id DESC LIMIT ?",
+            f"blocked, reason, permission_mode, gate, decision FROM tool_audit {where} ORDER BY id DESC LIMIT ?",
             (*params, max(0, min(int(limit), MAX_LIMIT)))).fetchall()
     finally:
         conn.close()
