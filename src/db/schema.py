@@ -220,8 +220,23 @@ CREATE TABLE IF NOT EXISTS tool_audit (
 """
 # Columns added after the first release (task:5b7e94cb); connect() ALTERs them into old tables.
 TOOL_AUDIT_NEW_COLUMNS = (("permission_mode", "TEXT DEFAULT ''"), ("gate", "TEXT DEFAULT ''"),
-                          ("decision", "TEXT DEFAULT 'none'"))
+                          ("decision", "TEXT DEFAULT 'none'"), ("watched", "INTEGER DEFAULT 0"))
 TOOL_AUDIT_INDEX = "CREATE INDEX IF NOT EXISTS tool_audit_use ON tool_audit (session_id, tool_use_id)"
+
+# One row per observed change of a watched file (task:76cde450), written by SessionStart.
+# sha256 is NULL for a missing file. Hashes and mtimes only, never file content.
+FILE_HASH_DDL = """
+CREATE TABLE IF NOT EXISTS file_hash (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    seen_at     TIMESTAMP DEFAULT (datetime('now')),
+    path        TEXT NOT NULL,
+    sha256      TEXT,
+    old_sha256  TEXT,
+    mtime       REAL,
+    kind        TEXT NOT NULL
+)
+"""
+FILE_HASH_INDEX = "CREATE INDEX IF NOT EXISTS file_hash_path ON file_hash (path, id)"
 
 # One outcome per PostToolUse (task:54b02910), paired to tool_audit on (session_id, tool_use_id).
 # Never holds the output body: only a sha256 and byte length. is_error is NULL when the

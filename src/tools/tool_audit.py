@@ -96,7 +96,7 @@ def _input_text(tool_input) -> str:
 
 
 def record(session_id: str, tool: str, tool_input=None, tool_use_id: str = "", cwd: str = "",
-           db=None, permission_mode: str = "") -> int | None:
+           db=None, permission_mode: str = "", watched: int = 0) -> int | None:
     """Store one tool call. Returns the row id, or None if skipped or failed. Never raises."""
     if not tool or not session_id or session_id.startswith(TEST_PREFIXES):
         return None
@@ -105,10 +105,10 @@ def record(session_id: str, tool: str, tool_input=None, tool_use_id: str = "", c
         try:
             with conn:
                 cur = conn.execute(
-                    "INSERT INTO tool_audit (session_id, tool_use_id, tool, input_json, cwd, permission_mode) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO tool_audit (session_id, tool_use_id, tool, input_json, cwd, permission_mode, watched) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (session_id, tool_use_id or "", tool, _input_text(tool_input), cwd or "",
-                     permission_mode or ""))
+                     permission_mode or "", int(bool(watched))))
             return cur.lastrowid
         finally:
             conn.close()
@@ -252,7 +252,7 @@ UNPAIRED_SQL = ("blocked = 0 AND NOT EXISTS (SELECT 1 FROM tool_audit_result r "
 
 def handle_find(search: str = "", tool: str = "", since: str = "", session: str = "",
                 blocked: bool = False, unpaired: bool = False, unreviewed: bool = False,
-                mode: str = "", limit: int = 50, db=None) -> dict:
+                mode: str = "", limit: int = 50, db=None, watched: bool = False) -> dict:
     """Audited tool calls, newest first.
 
     Args:
@@ -269,6 +269,8 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
                   permission mode where that matters: UNREVIEWED_MODES, or the comma-separated
                   `mode` override. In default/auto/plan the harness reviews, so they are baseline.
         mode:    Comma-separated permission modes for `unreviewed`.
+        watched: Only calls flagged as writing a settings or hook file (file_hash.touches_watched;
+                 a heuristic, never a decision).
         limit:   Max rows (default 50, max 1000).
     """
     clauses, params = [], []
@@ -288,6 +290,8 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
         clauses.append("blocked = 1")
     if unpaired:
         clauses.append(UNPAIRED_SQL)
+    if watched:
+        clauses.append("watched = 1")
     if unreviewed:
         modes = [m.strip() for m in mode.split(",") if m.strip()] or list(UNREVIEWED_MODES)
         clauses.append(f"decision = 'none' AND permission_mode IN ({','.join('?' * len(modes))})")
@@ -300,7 +304,7 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
             return {"error": f"unreadable --since {since!r}; use YYYY-MM-DD[ HH:MM[:SS]]"}
         rows = conn.execute(
             "SELECT id, datetime(ts, 'localtime') AS ts, session_id, tool_use_id, tool, cwd, input_json, "
-            f"blocked, reason, permission_mode, gate, decision FROM tool_audit {where} ORDER BY id DESC LIMIT ?",
+            f"blocked, reason, permission_mode, gate, decision, watched FROM tool_audit {where} ORDER BY id DESC LIMIT ?",
             (*params, max(0, min(int(limit), MAX_LIMIT)))).fetchall()
     finally:
         conn.close()

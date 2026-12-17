@@ -612,10 +612,11 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
         return None
 
     # Record every tool before any early return below (src/tools/tool_audit.py).
-    from src.tools import tool_audit
+    from src.tools import file_hash, tool_audit
     audit_id = tool_audit.record(session_id, tool_name, hook_input.get("tool_input"),
                                  hook_input.get("tool_use_id", ""), hook_input.get("cwd", ""),
-                                 permission_mode=hook_input.get("permission_mode") or "")
+                                 permission_mode=hook_input.get("permission_mode") or "",
+                                 watched=file_hash.touches_watched(tool_name, hook_input.get("tool_input")))
 
     # Built-in tools (e.g. Bash) are gated directly by tool_name; MCP tools are stripped.
     # Edit/Write/MultiEdit have no gate entry (hooks.gates.check no-ops for unregistered tool
@@ -716,6 +717,15 @@ def _handle_session_start(hook_input: dict) -> dict | None:
     is_new = session_store.start(session_id) if session_id else False
     status = "new" if is_new else "resumed"
     log.info("SessionStart: session=%s status=%s", session_id[:8] if session_id else "?", status)
+    # Hash settings and hook files; one row per change (src/tools/file_hash.py). Never raises.
+    from src.tools.bash_audit import TEST_PREFIXES
+    if session_id and not session_id.startswith(TEST_PREFIXES):
+        from src.tools import file_hash
+        res = file_hash.snapshot()
+        moved = [c for c in res.get("changed", []) if c["kind"] != "first"]
+        if moved:
+            log.warning("SessionStart: %d watched file(s) changed since last session: %s", len(moved),
+                        ", ".join(f"{Path(c['path']).name}={c['kind']}" for c in moved))
     return None
 
 

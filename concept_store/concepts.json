@@ -259,6 +259,34 @@
       "name": "encdb-waits-before-the-key-check",
       "related": []
     },
+    "file-hash-log": {
+      "confidence": 0.8,
+      "contracts": [
+        "snapshot() writes a row only when a path's sha256 differs from its latest row (kind first, changed, missing or restored, with old_sha256); unchanged files write nothing, so the table is the change log (task:76cde450).",
+        "Rows hold sha256 and mtime, never file content; paths are stored resolved so the ~/.claude/hooks symlink does not list each hook twice.",
+        "snapshot() never raises: an unwritable db returns {error}, an unreadable file is a missing row; _handle_session_start skips TEST_PREFIXES sessions and logs a warning when a non-first change is found.",
+        "tool_audit.watched is 1 when touches_watched() thinks an Edit/Write/MultiEdit/NotebookEdit targets a watched file, or a Bash command names one and has a write indicator; it is a flag only and never changes decision."
+      ],
+      "created_at": "2026-12-17T07:09:39.338756+00:00",
+      "description": "SessionStart hashes ~/.claude/settings*.json, hooks/*.py and src/tools/*_audit.py and writes one file_hash row per change since the path's latest row. Read with `mac hooks file_hash`; tool_audit.watched flags mid-session writes (`mac hooks tool_audit --watched`).",
+      "evidence": [
+        "src/tools/file_hash.py:snapshot",
+        "src/tools/file_hash.py:touches_watched",
+        "hooks/dispatcher.py:_handle_session_start",
+        "tests/test_file_hash.py",
+        "src/db/schema.py:FILE_HASH_DDL"
+      ],
+      "invariants": [
+        "touches_watched is a string heuristic for Bash: it misses a path built at runtime and can flag a write that only mentions a watched path.",
+        "Files that vanish stay visible because snapshot() also visits every path already in the table."
+      ],
+      "last_validated": "2026-12-17T07:09:39.338794+00:00",
+      "module": "src/tools/file_hash.py",
+      "name": "file-hash-log",
+      "related": [
+        "tool-audit-log"
+      ]
+    },
     "find-cli-hit-log": {
       "confidence": 0.8,
       "contracts": [
@@ -1019,10 +1047,12 @@
         "The dispatcher sets gate/decision with one extra UPDATE only on gated calls (Bash, commit MCP); a WebSearch cache hit is decision deny, gate web_search_cache, blocked=1; a gate that raises is decision error, never none.",
         "handle_find(unreviewed=True) returns rows with decision none and permission_mode in bypassPermissions, dontAsk or acceptEdits; --mode overrides the list.",
         "record_failure (PostToolUseFailure, task:da9151fc) writes the same tool_audit_result row with is_error=1 and the sha256 and length of the `error` string only, never its text; it skips a missing tool_use_id and test sessions, never raises, and upgrades an existing is_error NULL row to 1.",
-        "_handle_post_tool_use_failure writes only that outcome row: none of PostToolUse's timeline, commit_link, skill, WebSearch or nudge side effects. POST /hook/PostToolUseFailure is a _run_event route and is pinned in tests/test_server_route_wiring.py ROUTES."
+        "_handle_post_tool_use_failure writes only that outcome row: none of PostToolUse's timeline, commit_link, skill, WebSearch or nudge side effects. POST /hook/PostToolUseFailure is a _run_event route and is pinned in tests/test_server_route_wiring.py ROUTES.",
+        "handle_gaps (`mac hooks audit_gaps [--since] [--min-unpaired]`) returns per local day: unpaired (via UNPAIRED_SQL, the one definition shared with handle_find), write_failures (from tool_audit_failures.log beside the audit db) and missing (main-thread transcript tool_use ids with no Pre row), each with per-session counts (task:d1ec0221).",
+        "A failed audit write is appended to tool_audit_failures.log, a tab-separated file beside the db and not a table, because the usual cause is the db itself; a test where connect() raises asserts the failure is still counted (task:d1ec0221)."
       ],
       "created_at": "2026-12-17T05:29:52.181009+00:00",
-      "description": "Audit tables for Claude Code tool calls: tool_audit records every PreToolUse call for every tool (not only Bash) with permission_mode, gate and decision, and tool_audit_result records the PostToolUse or PostToolUseFailure outcome paired on tool_use_id. Read with `mac hooks tool_audit` (`--unpaired` lists calls with no outcome row, `--unreviewed` lists calls no hook of ours reviewed).",
+      "description": "Audit tables for Claude Code tool calls: tool_audit records every PreToolUse call for every tool (not only Bash) with permission_mode, gate and decision, and tool_audit_result records the PostToolUse or PostToolUseFailure outcome paired on tool_use_id. Read with `mac hooks tool_audit` (`--unpaired` lists calls with no outcome row, `--unreviewed` lists calls no hook of ours reviewed). `mac hooks audit_gaps` reports where the audit itself is missing data.",
       "evidence": [
         "src/tools/tool_audit.py",
         "src/tools/bash_audit.py:mask",
@@ -1031,7 +1061,11 @@
         "hooks/dispatcher.py:_handle_pre_tool_use",
         "src/tools/tool_audit.py:record_failure",
         "hooks/dispatcher.py:_handle_post_tool_use_failure",
-        "tests/test_server_route_wiring.py"
+        "tests/test_server_route_wiring.py",
+        "src/tools/tool_audit.py:handle_gaps",
+        "src/tools/tool_audit.py:UNPAIRED_SQL",
+        "src/tools/tool_audit.py:_transcript_calls",
+        "src/tools/tool_audit.py:_note_failure"
       ],
       "invariants": [
         "Every string value in tool_input is capped at 256 chars before masking, then the whole text at 4096, because bash_audit.mask() is super-linear on long input; a secret longer than 256 chars in one value is cut, not stored.",
@@ -1044,9 +1078,12 @@
         "Outcome rows only appear after the hook server restarts on the new code, and PostToolUseFailure only fires if ~/.claude/settings.json registers an http hook for it (user-owned file outside this repo); verified live 2026-12-17: a failing Read wrote is_error=1 and a succeeding Bash wrote NULL.",
         "is_error=1 is wider than tool exceptions: live rows on 2026-12-17 show a Bash call that exited non-zero and an MCP tool returning an error both arrived via PostToolUseFailure, so is_error=1 means 'Claude Code reported the call as failed', not 'the tool crashed' (task:da9151fc introspection).",
         "--unpaired also lists calls still running, including the --unpaired query itself, since its outcome row is written only after it returns.",
-        "In practice is_error is 1 or NULL: NULL means no signal, not success, because real PostToolUse responses carry no is_error key. record_result still stores 0 if a response ever carries is_error false, and record_failure upgrades only NULL, so a stored 0 stays 0 (pinned by tests/test_tool_audit.py test_failure_upgrades_a_null_row_but_keeps_other_flags)."
+        "In practice is_error is 1 or NULL: NULL means no signal, not success, because real PostToolUse responses carry no is_error key. record_result still stores 0 if a response ever carries is_error false, and record_failure upgrades only NULL, so a stored 0 stays 0 (pinned by tests/test_tool_audit.py test_failure_upgrades_a_null_row_but_keeps_other_flags).",
+        "The missing scan reads only top-level <project>/<session>.jsonl, skips sidechain lines and TEST_PREFIXES sessions, and starts at the audit's first row; before that bound it listed 339 false gaps on 2026-12-16 (task:d1ec0221).",
+        "audit_gaps numbers are only an outage signal once read against time: on 2026-12-17 the first run showed unpaired 301 and missing 22, all explained by the outcome writer shipping at 11:03, the swapped route arguments 11:18-11:33, and a server restart 11:29-11:34. unpaired is not bounded below at the first outcome row, so a rollout day reads as an outage (task:d1ec0221 introspection).",
+        "No sidechain tool_use lines existed in 24h of real transcripts (0 of 1124), so the sidechain exclusion in the missing scan is pinned only by its test, not by real data."
       ],
-      "last_validated": "2026-12-17T06:47:18.883683+00:00",
+      "last_validated": "2026-12-17T07:03:10.765157+00:00",
       "module": "src/tools/tool_audit.py",
       "name": "tool-audit-log",
       "related": []
@@ -1151,6 +1188,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-17T06:47:18.883801+00:00"
+    "updated_at": "2026-12-17T07:09:39.338880+00:00"
   }
 }
