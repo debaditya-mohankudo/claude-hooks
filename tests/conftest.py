@@ -303,3 +303,10 @@ def _isolate_bash_audit(tmp_path, monkeypatch):
     """No test may write into the real bash_audit table; it is never pruned (task:1d90c2be)."""
     from src.tools import bash_audit
     monkeypatch.setattr(bash_audit, "default_db", lambda: tmp_path / "bash_audit.sqlite")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_tool_audit(tmp_path, monkeypatch):
+    """No test may write into the real tool_audit table; it is never pruned (task:d9935ce0)."""
+    from src.tools import tool_audit
+    monkeypatch.setattr(tool_audit, "default_db", lambda: tmp_path / "tool_audit.sqlite")

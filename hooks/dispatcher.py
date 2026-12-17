@@ -595,6 +595,11 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
     if not tool_name or not session_id:
         return None
 
+    # Record every tool before any early return below (src/tools/tool_audit.py).
+    from src.tools import tool_audit
+    audit_id = tool_audit.record(session_id, tool_name, hook_input.get("tool_input"),
+                                 hook_input.get("tool_use_id", ""), hook_input.get("cwd", ""))
+
     # Built-in tools (e.g. Bash) are gated directly by tool_name; MCP tools are stripped.
     # Edit/Write/MultiEdit have no gate entry (hooks.gates.check no-ops for unregistered tool
     # names). They used to also need to reach the drift-reflection nudge below;
@@ -641,6 +646,7 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
             bash_audit.record(session_id, tool_input.get("command") or "",
                               hook_input.get("cwd", ""), denied, reason)
     if denied:
+        tool_audit.mark_blocked(audit_id, reason)
         log.info("PreTU deny: session=%s tool=%s reason=%s", session_id[:8], short_name, reason[:80])
         return {
             "hookSpecificOutput": {

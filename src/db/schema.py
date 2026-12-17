@@ -200,6 +200,23 @@ CREATE TABLE IF NOT EXISTS bash_audit (
 )
 """
 
+# Every tool PreToolUse sees, not only Bash (task:d9935ce0). src/tools/tool_audit.py
+# creates it on connect. tool_use_id pairs a row with its PostToolUse outcome.
+TOOL_AUDIT_DDL = """
+CREATE TABLE IF NOT EXISTS tool_audit (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts           TIMESTAMP DEFAULT (datetime('now')),
+    session_id   TEXT,
+    tool_use_id  TEXT,
+    tool         TEXT,
+    input_json   TEXT,
+    cwd          TEXT,
+    blocked      INTEGER DEFAULT 0,
+    reason       TEXT
+)
+"""
+TOOL_AUDIT_INDEX = "CREATE INDEX IF NOT EXISTS tool_audit_use ON tool_audit (session_id, tool_use_id)"
+
 
 def migrate_tool_hints_db(conn: sqlite3.Connection) -> None:
     """Additive migrations for tool_hints.sqlite."""

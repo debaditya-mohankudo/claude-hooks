@@ -1,0 +1,91 @@
+"""PreToolUse audit of every tool (task:d9935ce0)."""
+import sqlite3
+
+import pytest
+
+from src.tools import bash_audit, tool_audit
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    path = tmp_path / "ta.sqlite"
+    monkeypatch.setattr(tool_audit, "default_db", lambda: path)
+    monkeypatch.setattr(bash_audit, "default_db", lambda: tmp_path / "ba.sqlite")
+    return path
+
+
+def test_record_masks_and_truncates(db):
+    import time
+    t0 = time.monotonic()
+    tool_audit.record("s1", "Write", {"file_path": "/a", "content": '{"api_key": "hunter2"} ' + "x" * 100_000},
+                      "toolu_1", "/w")
+    assert time.monotonic() - t0 < 0.5      # hook timeout is 2 s
+    row = tool_audit.handle_find()["rows"][0]
+    assert "hunter2" not in row["input_json"]
+    assert len(row["input_json"]) < tool_audit.MAX_INPUT + 50
+    assert "100" in row["input_json"] and "chars]" in row["input_json"]
+    assert (row["tool"], row["tool_use_id"], row["cwd"]) == ("Write", "toolu_1", "/w")
+
+
+def test_masks_command_style_secret(db):
+    tool_audit.record("s1", "Bash", {"command": "API_TOKEN=hunter2 run"})
+    assert "hunter2" not in tool_audit.handle_find()["rows"][0]["input_json"]
+
+
+def test_skips_test_sessions_and_empty(db):
+    assert tool_audit.record("pytest-1", "Read", {}) is None
+    assert tool_audit.record("", "Read", {}) is None
+    assert tool_audit.record("s1", "", {}) is None
+    assert not db.exists()
+
+
+def test_record_never_raises_on_missing_dir_or_lock(tmp_path):
+    assert tool_audit.record("s1", "Read", {}, db=tmp_path / "missing" / "x.sqlite") is None
+    path = tmp_path / "locked.sqlite"
+    tool_audit.connect(path).close()
+    holder = sqlite3.connect(path)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        conn_timeout = tool_audit.sqlite3.connect
+        tool_audit.sqlite3.connect = lambda p, timeout=1: conn_timeout(p, timeout=0.05)
+        assert tool_audit.record("s1", "Read", {}, db=path) is None
+        tool_audit.mark_blocked(1, "x", db=path)
+    finally:
+        tool_audit.sqlite3.connect = conn_timeout
+        holder.close()
+
+
+def test_find_filters(db):
+    tool_audit.record("sess-aaa", "Read", {"file_path": "/x/a_b.py"})
+    rid = tool_audit.record("sess-bbb", "Edit", {"file_path": "/y"})
+    tool_audit.mark_blocked(rid, "nope")
+    assert tool_audit.handle_find(tool="Edit")["count"] == 1
+    assert tool_audit.handle_find(blocked=True)["rows"][0]["reason"] == "nope"
+    assert tool_audit.handle_find(search="a_b")["count"] == 1
+    assert tool_audit.handle_find(search="a%b")["count"] == 0
+    assert tool_audit.handle_find(session="sess-a")["count"] == 1
+    assert "error" in tool_audit.handle_find(since="soon")
+
+
+@pytest.mark.parametrize("tool", ["Read", "Grep", "WebSearch", "Edit", "mcp__srv__thing", "mcp__srv__memory__get"])
+def test_dispatcher_records_every_tool(db, tool):
+    from hooks import dispatcher
+    dispatcher._handle_pre_tool_use({"tool_name": tool, "session_id": "real-1", "tool_use_id": "toolu_9",
+                                     "cwd": "/w", "tool_input": {"k": "v"}})
+    rows = tool_audit.handle_find()["rows"]
+    assert [(r["tool"], r["tool_use_id"]) for r in rows] == [(tool, "toolu_9")]
+
+
+def test_dispatcher_flags_denied_bash(db):
+    from hooks import dispatcher
+    dispatcher._handle_pre_tool_use({"tool_name": "Bash", "session_id": "real-1", "tool_use_id": "t1",
+                                     "tool_input": {"command": "git commit -m nope"}})
+    row = tool_audit.handle_find()["rows"][0]
+    assert row["blocked"] == 1 and row["reason"]
+
+
+def test_masks_json_shaped_secrets(db):
+    tool_audit.record("s1", "mcp__x__call", {"api_key": "hunter2", "nested": {"password": "hunter2"},
+                                              "body": '{"access_token": "hunter2"}', "path": "/ok"})
+    text = tool_audit.handle_find()["rows"][0]["input_json"]
+    assert "hunter2" not in text and "/ok" in text
