@@ -461,6 +461,57 @@
       "name": "hooks-mcp-tools-observability",
       "related": []
     },
+    "http-hook-local-effects": {
+      "confidence": 0.8,
+      "contracts": [
+        "`run(event, body, env)` is a no-op unless the request carried `X-Hooks-Local-Effects: 1`; `session_env` returns None without it, so an http hook without the header opts out.",
+        "A LocalEffect is any module with `update(event, payload, env)`; it never raises and ignores events it does not handle. A new event needs a route, not new glue.",
+        "`prepare` applies client.py's cwd fallback: CLAUDE_CWD fills `cwd` only when the payload has none.",
+        "Session env comes only from the HEADER_ENV headers (allowedEnvVars in settings.json); an empty header counts as unset."
+      ],
+      "created_at": "2026-12-17T05:41:53.128548+00:00",
+      "description": "Runs the local work client.py used to do (kitty tab, dashboard, last response) inside the hook server for type-http hooks, using the session env sent as request headers.",
+      "evidence": [
+        "hooks/effects.py:run",
+        "hooks/effects.py:session_env",
+        "hooks/server.py:_run_event",
+        "tests/test_effects.py",
+        "tests/test_server_api.py"
+      ],
+      "invariants": [
+        "The server never falls back to its own env for a session var.",
+        "A client.py POST has already run the effects in its own process, so it must not send the opt-in header.",
+        "UserPromptSubmit, Stop, SessionEnd and Notification are type http; SessionStart stays on client.py because http hooks do not fire for it.",
+        "The Notification route runs effects only (no handler)."
+      ],
+      "last_validated": "2026-12-17T05:41:53.128569+00:00",
+      "module": "hooks/effects.py",
+      "name": "http-hook-local-effects",
+      "related": []
+    },
+    "import-light-paths": {
+      "confidence": 0.8,
+      "contracts": [
+        "`memory_db_path()` and `claude_db_dir()` read CLAUDE_HOOKS_MEMORY_DB and CLAUDE_HOOKS_CLAUDE_DB_DIR, defaulting to ~/.claude/MEMORY.sqlite and ~/.claude.",
+        "src/tools/memory.py and src/logger.py use it instead of src.config."
+      ],
+      "created_at": "2026-12-17T05:41:55.590477+00:00",
+      "description": "Resolves the memory DB path and the claude db dir from CLAUDE_HOOKS_* env vars without importing src.config, so the `mac memory` child process skips the ~150 ms pydantic_settings import.",
+      "evidence": [
+        "src/paths.py:memory_db_path",
+        "src/paths.py:claude_db_dir",
+        "src/tools/memory.py",
+        "src/logger.py"
+      ],
+      "invariants": [
+        "It does not read a `.env` file; set the env var instead (src.config does).",
+        "Its defaults must match src/config.py's; no test pins that they agree, only the docstring says to keep them in step."
+      ],
+      "last_validated": "2026-12-17T05:41:55.590495+00:00",
+      "module": "src/paths.py",
+      "name": "import-light-paths",
+      "related": []
+    },
     "kitty-session-dashboard": {
       "confidence": 0.8,
       "contracts": [
@@ -490,7 +541,8 @@
       "contracts": [
         "live_claude_sessions() matches ps comm basename == 'claude', excluding MCP subprocess paths",
         "log_live_sessions_if_multiple() only logs when len(sessions) > 1 — silent in the normal single-session case",
-        "GET /session/live and the Stop-time log call the same live_claude_sessions() helper"
+        "GET /session/live and the Stop-time log call the same live_claude_sessions() helper",
+        "live_claude_sessions() returns [] (and logs a warning) if ps does not finish within 1 s, so a stuck ps cannot hold the Stop hook"
       ],
       "created_at": "2026-08-11T15:03:48.660566+00:00",
       "description": "The Stop handler (hooks/dispatcher.py:_handle_stop) logs a warning on every Stop when more than one `claude` CLI process is live, listing each pid's elapsed runtime — surfaces forgotten detached tmux/terminal sessions passively. GET /session/live on the FastAPI hook server exposes the same ps-based check on demand. Both share one helper, live_claude_sessions(), so they can't drift apart. It was NoopNode's job until task:31fb711d removed the graph.",
@@ -499,10 +551,13 @@
         "hooks/stop_effects.py:log_live_sessions_if_multiple",
         "hooks/server.py"
       ],
-      "invariants": [],
-      "last_validated": "2026-11-25T00:00:00+00:00",
+      "invariants": [
+        "ps runs via Popen + communicate(timeout), never subprocess.run: run() re-waits after kill and blocks while ps is in uninterruptible I/O (task:7f8eb441)"
+      ],
+      "last_validated": "2026-12-17T05:49:07.150015+00:00",
       "module": "hooks/stop_effects.py",
-      "name": "live-session-audit"
+      "name": "live-session-audit",
+      "related": []
     },
     "log-tool-usage-single-writer": {
       "confidence": 0.92,
@@ -928,6 +983,66 @@
         "pretooluse-nudges-are-advisory"
       ]
     },
+    "skill-use-measurement": {
+      "confidence": 0.8,
+      "contracts": [
+        "A skill loaded after the command, even in the same turn, counts as bypassed; order is tracked per tool_use block.",
+        "The window (--since/--until/--days) applies to each command's own timestamp, not file mtime; a skill loaded before the window still counts.",
+        "Baseline is --until 2026-11-26T07:21:17Z (commit 4b80513, when the reminder went live); the rerun is --since that time. Compare shares, not counts, because the windows differ in size."
+      ],
+      "created_at": "2026-12-17T05:41:58.139397+00:00",
+      "description": "Measures how often `git commit`, `mac memory add` and `mac vault` writes ran with their skill already loaded, over a time window of main-session transcripts.",
+      "evidence": [
+        "scripts/measure_skill_use.py",
+        "docs/skill-usage-review-2026-11-26.md"
+      ],
+      "invariants": [
+        "Do not change a matching pattern without re-recording the baseline in docs/skill-usage-review-2026-11-26.md.",
+        "`searched_first` is order-aware like the loaded check.",
+        "Some `mac memory add` matches (25 of 132 in the baseline) are not matched by the reminder's parser (task:5d29e1bf)."
+      ],
+      "last_validated": "2026-12-17T05:41:58.139412+00:00",
+      "module": "scripts/measure_skill_use.py",
+      "name": "skill-use-measurement",
+      "related": []
+    },
+    "tool-audit-log": {
+      "confidence": 0.8,
+      "contracts": [
+        "record() never raises and uses a 1 s sqlite timeout, so a locked db cannot block a tool call.",
+        "Each row holds ts, session_id, tool_use_id, tool, cwd, masked and truncated input_json, blocked and reason; indexed on session_id and tool_use_id so PostToolUse (task:54b02910) can pair on tool_use_id.",
+        "Test sessions are skipped, and tests/conftest.py isolates the db so no test writes to the real table.",
+        "tool_audit_result holds one row per (session_id, tool_use_id): a nullable best-effort is_error flag, the output's sha256 and byte length, never the output body (task:54b02910).",
+        "The outcome write is the first thing _handle_post_tool_use does, in its own transaction, and never raises; a PostToolUse with no tool_use_id writes nothing and logs a warning.",
+        "handle_find(unpaired=True) returns calls with a Pre row and no outcome row, excluding gate-blocked rows.",
+        "tool_audit also holds permission_mode (from hook_input, '' when absent), gate (the gate or hook that ruled: a GATES name, or web_search_cache) and decision (allow, deny, none or error); connect() adds the three columns to an existing table (task:5b7e94cb).",
+        "The dispatcher sets gate/decision with one extra UPDATE only on gated calls (Bash, commit MCP); a WebSearch cache hit is decision deny, gate web_search_cache, blocked=1; a gate that raises is decision error, never none.",
+        "handle_find(unreviewed=True) returns rows with decision none and permission_mode in bypassPermissions, dontAsk or acceptEdits; --mode overrides the list."
+      ],
+      "created_at": "2026-12-17T05:29:52.181009+00:00",
+      "description": "Audit tables for Claude Code tool calls: tool_audit records every PreToolUse call for every tool (not only Bash) with permission_mode, gate and decision, and tool_audit_result records the PostToolUse outcome paired on tool_use_id. Read with `mac hooks tool_audit` (`--unpaired` lists calls with no outcome row, `--unreviewed` lists calls no hook of ours reviewed).",
+      "evidence": [
+        "src/tools/tool_audit.py",
+        "src/tools/bash_audit.py:mask",
+        "tests/test_tool_audit.py",
+        "src/tools/tool_audit.py:handle_find",
+        "hooks/dispatcher.py:_handle_pre_tool_use"
+      ],
+      "invariants": [
+        "Every string value in tool_input is capped at 256 chars before masking, then the whole text at 4096, because bash_audit.mask() is super-linear on long input; a secret longer than 256 chars in one value is cut, not stored.",
+        "Values under secret-named JSON keys are blanked, and JSON text inside string values is masked.",
+        "The Bash record() in the dispatcher finally block stays alongside it; Bash rows exist in both tables.",
+        "'Unpaired' means no successful outcome recorded: a failed or interrupted call also shows as unpaired, because PostToolUse does not fire for it and no PostToolUseFailure handler exists.",
+        "Outcome rows skip the same TEST_PREFIXES sessions as the Pre record(), and the hash input is a canonical json.dumps with a str fallback so it cannot raise.",
+        "Outcome rows only appear after the hook server restarts on the new code.",
+        "decision records only what this repo's hooks did. The hook input carries no matched permission rule or classifier verdict, so 'unreviewed' means no hook of ours reviewed the call, not that nobody did.",
+        "Hook routes in hooks/server.py must hand the request body to the handler; a swapped body/timings argument made every gate and audit row silently vanish until tests/test_tool_audit.py drove the route through a TestClient (7f576a9)."
+      ],
+      "last_validated": "2026-12-17T06:25:06.986760+00:00",
+      "module": "src/tools/tool_audit.py",
+      "name": "tool-audit-log",
+      "related": []
+    },
     "toon-encoding-shared-module": {
       "confidence": 0.9,
       "contracts": [
@@ -1028,6 +1143,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-04T21:59:37.860376+00:00"
+    "updated_at": "2026-12-17T06:25:06.986858+00:00"
   }
 }
