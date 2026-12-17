@@ -16,9 +16,9 @@ import os
 import sqlite3
 import threading
 
-from src.config import config as _cfg
+from src.paths import claude_db_dir
 
-_LOG_DB = _cfg.log_db
+_LOG_DB = claude_db_dir() / "claude_hooks.sqlite"
 
 # When CLAUDE_HOOKS_TEST_LOG_DB env var is set, all emit() calls write there.
 # conftest sets this before any imports — prod code never touches it.

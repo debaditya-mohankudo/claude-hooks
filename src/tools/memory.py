@@ -4,7 +4,7 @@ import sqlite3
 from src.encdb import open_db
 from pathlib import Path
 
-from config import config
+from src.paths import claude_db_dir, memory_db_path
 from src.db.schema import MEMORY_LINKS_DDL
 from src.logger import get_logger
 
@@ -16,9 +16,9 @@ _log = get_logger(__name__)
 # All user-supplied values (name, type, domain, tags, body, query) are passed via
 # parameterized queries (? placeholders) — SQL injection is not possible here.
 
-MEMORY_DB      = config.memory_db
-TOOL_HINTS_DB  = config.tool_hints_db
-VALID_TYPES    = set(config.memory_valid_types)
+MEMORY_DB      = memory_db_path()
+TOOL_HINTS_DB  = claude_db_dir() / "tool_hints.sqlite"
+VALID_TYPES    = {"feedback", "user", "project", "reference"}  # mirrors config.memory_valid_types
 
 _NEW_COLUMNS = [
     "ALTER TABLE memories ADD COLUMN last_validated TIMESTAMP",
