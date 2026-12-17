@@ -127,6 +127,34 @@ def test_result_never_raises_and_is_idempotent(db):
     assert tool_audit.record_result("s1", "Bash", {}, "t3", db="/nonexistent/dir/x.sqlite") is False
 
 
+def test_failure_writes_is_error_row_and_leaves_unpaired(db):
+    tool_audit.record("s1", "Read", {"file_path": "/nope"}, "t1")
+    assert tool_audit.handle_find(unpaired=True)["rows"]
+    assert tool_audit.record_failure("s1", "Read", "File does not exist: SECRETPATH", "t1")
+    assert tool_audit.handle_find(unpaired=True)["rows"] == []
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT is_error FROM tool_audit_result WHERE tool_use_id='t1'").fetchone()[0] == 1
+    assert "SECRETPATH" not in " ".join(str(v) for r in conn.execute("SELECT * FROM tool_audit_result") for v in r)
+
+
+def test_failure_upgrades_a_null_row_but_keeps_other_flags(db):
+    tool_audit.record_result("s1", "Bash", {"stdout": "x"}, "t1")           # is_error NULL
+    tool_audit.record_result("s1", "Bash", {"is_error": False}, "t2")       # is_error 0
+    assert tool_audit.record_failure("s1", "Bash", "boom", "t1") is True
+    assert tool_audit.record_failure("s1", "Bash", "boom", "t2") is False
+    assert tool_audit.record_failure("s1", "Bash", "boom", "t1") is False   # already 1
+    conn = sqlite3.connect(db)
+    flags = dict(conn.execute("SELECT tool_use_id, is_error FROM tool_audit_result"))
+    assert flags == {"t1": 1, "t2": 0}
+
+
+def test_failure_skips_missing_id_and_test_session_and_never_raises(db):
+    assert tool_audit.record_failure("s1", "Bash", "e", "") is False
+    assert tool_audit.record_failure("pytest-1", "Bash", "e", "t1") is False
+    assert not db.exists()
+    assert tool_audit.record_failure("s1", "Bash", "e", "t1", db="/nonexistent/dir/x.sqlite") is False
+
+
 # --- gate / decision / permission_mode (task:5b7e94cb) ---
 
 def _pre(tool, **kw):

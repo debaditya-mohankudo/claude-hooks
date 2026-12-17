@@ -145,6 +145,46 @@ def record_result(session_id: str, tool: str, tool_response=None, tool_use_id: s
         return False
 
 
+def record_failure(session_id: str, tool: str, error=None, tool_use_id: str = "", db=None) -> bool:
+    """Store a PostToolUseFailure outcome: the same tool_audit_result row, is_error=1. Never raises.
+
+    PostToolUse does not fire for a failed call, so without this the call stays unpaired.
+    Only the sha256 and byte length of the `error` string are kept, no body. If a row for
+    the same (session, tool_use_id) already exists with is_error NULL it is upgraded to 1;
+    an existing row is otherwise left alone. A user cancel fires neither hook, so it stays
+    unpaired (task:da9151fc).
+    """
+    if not tool or not session_id or session_id.startswith(TEST_PREFIXES):
+        return False
+    if not tool_use_id:
+        from src.logger import get_logger
+        get_logger(__name__).warning("tool_audit: failure for %s has no tool_use_id; not recorded", tool)
+        return False
+    try:
+        sha, size = _digest(error)
+        conn = connect(db)
+        try:
+            with conn:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO tool_audit_result "
+                    "(session_id, tool_use_id, tool, is_error, output_sha256, output_bytes) "
+                    "VALUES (?, ?, ?, 1, ?, ?)",
+                    (session_id, tool_use_id, tool, sha, size))
+                if cur.rowcount > 0:
+                    return True
+                cur = conn.execute(
+                    "UPDATE tool_audit_result SET is_error = 1 "
+                    "WHERE session_id = ? AND tool_use_id = ? AND is_error IS NULL",
+                    (session_id, tool_use_id))
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+    except Exception as exc:
+        from src.logger import get_logger
+        get_logger(__name__).warning("tool_audit: record_failure failed: %s", exc)
+        return False
+
+
 def mark_decision(row_id: int | None, gate: str, decision: str, reason: str = "",
                   blocked: bool = False, db=None) -> None:
     """Record which hook gate ran and what it returned (allow/deny/error). Never raises.
@@ -195,8 +235,9 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
         since:   Local date or time, "YYYY-MM-DD[ HH:MM[:SS]]".
         session: Session id, or its first characters.
         blocked: Only calls a hook gate denied.
-        unpaired: Only calls with no recorded outcome (not denied by a gate). A failed or
-                  interrupted call also lands here: PostToolUse does not fire for it.
+        unpaired: Only calls with no recorded outcome (not denied by a gate). A failed call
+                  has an is_error=1 outcome (PostToolUseFailure); a call the user cancelled
+                  is documented to fire neither hook (not verified live) and so may still land here.
         unreviewed: Only calls no hook of this repo reviewed (decision none) made in a
                   permission mode where that matters: UNREVIEWED_MODES, or the comma-separated
                   `mode` override. In default/auto/plan the harness reviews, so they are baseline.

@@ -1,6 +1,6 @@
 """FastAPI hook server — persistent process replacing per-invocation subprocess dispatcher.
 
-Routes: POST /hook/{event} for UserPromptSubmit | PreToolUse | PostToolUse | Stop | SessionStart | SessionEnd | Notification
+Routes: POST /hook/{event} for UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure | Stop | SessionStart | SessionEnd | Notification
 State:  hooks/session_store.py — a per-session dict, in-process, lost on a server restart
         (task:31fb711d removed the LangGraph graph and its MemorySaver checkpointer).
 Launch: uvicorn hooks.server:app --host 127.0.0.1 --port 8766
@@ -276,6 +276,18 @@ def _post_tool_use_sync(body: dict):
     except Exception as exc:
         log.warning("server_memory: record failed: %s", exc)
     return result
+
+
+@app.post("/hook/PostToolUseFailure")
+async def post_tool_use_failure(request: Request):
+    """PostToolUseFailure hook — writes the is_error=1 outcome row (tool_audit.record_failure), nothing else.
+
+    Claude Code fires it for a failed call, where PostToolUse does not. A call the user cancels
+    fires neither, so it stays in `mac hooks tool_audit --unpaired` (task:da9151fc).
+    """
+    from hooks.dispatcher import _handle_post_tool_use_failure
+    _, result = await _run_event(request, "PostToolUseFailure", _handle_post_tool_use_failure)
+    return JSONResponse(content=result or {})
 
 
 @app.post("/hook/Stop")

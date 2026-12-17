@@ -1017,28 +1017,34 @@
         "handle_find(unpaired=True) returns calls with a Pre row and no outcome row, excluding gate-blocked rows.",
         "tool_audit also holds permission_mode (from hook_input, '' when absent), gate (the gate or hook that ruled: a GATES name, or web_search_cache) and decision (allow, deny, none or error); connect() adds the three columns to an existing table (task:5b7e94cb).",
         "The dispatcher sets gate/decision with one extra UPDATE only on gated calls (Bash, commit MCP); a WebSearch cache hit is decision deny, gate web_search_cache, blocked=1; a gate that raises is decision error, never none.",
-        "handle_find(unreviewed=True) returns rows with decision none and permission_mode in bypassPermissions, dontAsk or acceptEdits; --mode overrides the list."
+        "handle_find(unreviewed=True) returns rows with decision none and permission_mode in bypassPermissions, dontAsk or acceptEdits; --mode overrides the list.",
+        "record_failure (PostToolUseFailure, task:da9151fc) writes the same tool_audit_result row with is_error=1 and the sha256 and length of the `error` string only, never its text; it skips a missing tool_use_id and test sessions, never raises, and upgrades an existing is_error NULL row to 1.",
+        "_handle_post_tool_use_failure writes only that outcome row: none of PostToolUse's timeline, commit_link, skill, WebSearch or nudge side effects. POST /hook/PostToolUseFailure is a _run_event route and is pinned in tests/test_server_route_wiring.py ROUTES."
       ],
       "created_at": "2026-12-17T05:29:52.181009+00:00",
-      "description": "Audit tables for Claude Code tool calls: tool_audit records every PreToolUse call for every tool (not only Bash) with permission_mode, gate and decision, and tool_audit_result records the PostToolUse outcome paired on tool_use_id. Read with `mac hooks tool_audit` (`--unpaired` lists calls with no outcome row, `--unreviewed` lists calls no hook of ours reviewed).",
+      "description": "Audit tables for Claude Code tool calls: tool_audit records every PreToolUse call for every tool (not only Bash) with permission_mode, gate and decision, and tool_audit_result records the PostToolUse or PostToolUseFailure outcome paired on tool_use_id. Read with `mac hooks tool_audit` (`--unpaired` lists calls with no outcome row, `--unreviewed` lists calls no hook of ours reviewed).",
       "evidence": [
         "src/tools/tool_audit.py",
         "src/tools/bash_audit.py:mask",
         "tests/test_tool_audit.py",
         "src/tools/tool_audit.py:handle_find",
-        "hooks/dispatcher.py:_handle_pre_tool_use"
+        "hooks/dispatcher.py:_handle_pre_tool_use",
+        "src/tools/tool_audit.py:record_failure",
+        "hooks/dispatcher.py:_handle_post_tool_use_failure",
+        "tests/test_server_route_wiring.py"
       ],
       "invariants": [
         "Every string value in tool_input is capped at 256 chars before masking, then the whole text at 4096, because bash_audit.mask() is super-linear on long input; a secret longer than 256 chars in one value is cut, not stored.",
         "Values under secret-named JSON keys are blanked, and JSON text inside string values is masked.",
         "The Bash record() in the dispatcher finally block stays alongside it; Bash rows exist in both tables.",
-        "'Unpaired' means no successful outcome recorded: a failed or interrupted call also shows as unpaired, because PostToolUse does not fire for it and no PostToolUseFailure handler exists.",
         "Outcome rows skip the same TEST_PREFIXES sessions as the Pre record(), and the hash input is a canonical json.dumps with a str fallback so it cannot raise.",
-        "Outcome rows only appear after the hook server restarts on the new code.",
         "decision records only what this repo's hooks did. The hook input carries no matched permission rule or classifier verdict, so 'unreviewed' means no hook of ours reviewed the call, not that nobody did.",
-        "Hook routes in hooks/server.py must hand the request body to the handler; a swapped body/timings argument made every gate and audit row silently vanish until tests/test_tool_audit.py drove the route through a TestClient (7f576a9)."
+        "Hook routes in hooks/server.py must hand the request body to the handler; a swapped body/timings argument made every gate and audit row silently vanish until tests/test_tool_audit.py drove the route through a TestClient (7f576a9).",
+        "'Unpaired' means no outcome recorded: a call that failed has an is_error=1 row from PostToolUseFailure and is not unpaired. A call the user cancelled is documented to fire neither hook, so it may still be unpaired; whether an Esc-cancelled Bash call leaves a row has not been verified live (task:da9151fc).",
+        "is_error is 1 or NULL, never 0: NULL means no signal, not success, because real PostToolUse responses carry no is_error key.",
+        "Outcome rows only appear after the hook server restarts on the new code, and PostToolUseFailure only fires if ~/.claude/settings.json registers an http hook for it (user-owned file outside this repo); verified live 2026-12-17: a failing Read wrote is_error=1 and a succeeding Bash wrote NULL."
       ],
-      "last_validated": "2026-12-17T06:25:06.986760+00:00",
+      "last_validated": "2026-12-17T06:38:50.760440+00:00",
       "module": "src/tools/tool_audit.py",
       "name": "tool-audit-log",
       "related": []
@@ -1143,6 +1149,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-17T06:25:06.986858+00:00"
+    "updated_at": "2026-12-17T06:38:50.760491+00:00"
   }
 }

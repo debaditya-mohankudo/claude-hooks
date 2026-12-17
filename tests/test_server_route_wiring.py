@@ -18,6 +18,7 @@ ROUTES = [
     ("UserPromptSubmit", "_handle_user_prompt_submit"),
     ("PreToolUse", "_handle_pre_tool_use"),
     ("PostToolUse", "_handle_post_tool_use"),
+    ("PostToolUseFailure", "_handle_post_tool_use_failure"),
     ("Stop", "_handle_stop"),
     ("SessionStart", "_handle_session_start"),
     ("SessionEnd", "_handle_session_end"),

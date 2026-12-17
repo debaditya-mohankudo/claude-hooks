@@ -297,6 +297,18 @@ def _maybe_context_size_nudge(hook_input: dict, session_id: str) -> dict | None:
     }
 
 
+def _handle_post_tool_use_failure(hook_input: dict) -> dict | None:
+    """PostToolUseFailure: the outcome row with is_error=1 and nothing else (task:da9151fc).
+
+    None of PostToolUse's skill, WebSearch, nudge or log_tool_usage side effects run for a
+    failed call, and the server_memory timeline and commit_link stay PostToolUse's.
+    """
+    from src.tools import tool_audit
+    tool_audit.record_failure(hook_input.get("session_id", ""), hook_input.get("tool_name", ""),
+                              hook_input.get("error"), hook_input.get("tool_use_id", ""))
+    return None
+
+
 def _handle_post_tool_use(hook_input: dict) -> dict | None:
     from core.tool_registry import strip_mcp_prefix
 
@@ -731,6 +743,7 @@ def _handle_stop(hook_input: dict) -> dict | None:
 _HANDLERS = {
     "UserPromptSubmit": _handle_user_prompt_submit,
     "PostToolUse":      _handle_post_tool_use,
+    "PostToolUseFailure": _handle_post_tool_use_failure,
     "PreToolUse":       _handle_pre_tool_use,
     "Stop":             _handle_stop,
     "SessionStart":     _handle_session_start,
