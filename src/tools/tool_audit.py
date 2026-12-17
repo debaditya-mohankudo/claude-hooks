@@ -237,7 +237,8 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
         blocked: Only calls a hook gate denied.
         unpaired: Only calls with no recorded outcome (not denied by a gate). A failed call
                   has an is_error=1 outcome (PostToolUseFailure); a call the user cancelled
-                  is documented to fire neither hook (not verified live) and so may still land here.
+                  is documented to fire neither hook (verified once on 2026-12-17: an Esc-cancelled
+                  call leaves no outcome row) and so may still land here.
         unreviewed: Only calls no hook of this repo reviewed (decision none) made in a
                   permission mode where that matters: UNREVIEWED_MODES, or the comma-separated
                   `mode` override. In default/auto/plan the harness reviews, so they are baseline.
