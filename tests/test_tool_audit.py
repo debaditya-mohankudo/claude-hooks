@@ -232,3 +232,79 @@ def test_server_route_hands_the_body_to_the_handler(db):
                                          "permission_mode": "auto", "tool_input": {}})
     r = _row()
     assert (r["tool"], r["permission_mode"]) == ("Read", "auto")
+
+
+# --- audit_gaps (task:d1ec0221) -------------------------------------------------------------
+
+import json as _json
+from datetime import datetime, timezone
+
+
+def _transcript(root, session, ids, sidechain=False, stamp=None):
+    d = root / "proj"
+    d.mkdir(parents=True, exist_ok=True)
+    ts = stamp or datetime.now(timezone.utc).isoformat()
+    lines = [_json.dumps({"type": "assistant", "timestamp": ts, "isSidechain": sidechain,
+                          "message": {"content": [{"type": "tool_use", "id": i, "name": "Read"}]}}) for i in ids]
+    (d / f"{session}.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def _day(report):
+    return report["days"][0] if report["days"] else {}
+
+
+def test_write_failure_is_counted_when_connect_raises(db, monkeypatch):
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(tool_audit, "connect", boom)
+    assert tool_audit.record("s1", "Read", {}, "toolu_1") is None
+    assert tool_audit.record_result("s1", "Read", {}, "toolu_1") is False
+    monkeypatch.undo()
+    monkeypatch.setattr(tool_audit, "default_db", lambda: db)
+    r = tool_audit.handle_gaps(projects_dir=str(db.parent / "none"), db=db)
+    assert _day(r)["write_failures"] == 2
+    line = (db.parent / tool_audit.FAILURE_LOG).read_text().splitlines()[0].split("\t")
+    assert line[1:4] == ["record", "s1", "toolu_1"] and "locked" in line[4]
+
+
+def test_unbounded_failure_note_never_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(tool_audit, "default_db", lambda: tmp_path / "missing_dir" / "x.sqlite")
+    tool_audit._note_failure("record", RuntimeError("x"))     # unwritable location: swallowed
+
+
+def test_unpaired_sessions_use_the_find_definition(db, tmp_path):
+    for i in range(3):
+        tool_audit.record("busy", "Read", {}, f"toolu_{i}")
+    tool_audit.record("busy", "Read", {}, "toolu_ok")
+    tool_audit.record_result("busy", "Read", {}, "toolu_ok")
+    tool_audit.record("calm", "Read", {}, "toolu_c")
+    r = tool_audit.handle_gaps(min_unpaired=3, projects_dir=str(tmp_path / "none"), db=db)
+    d = _day(r)
+    assert d["unpaired"] == 4 == tool_audit.handle_find(unpaired=True)["count"]
+    assert d["unpaired_sessions"] == {"busy": 3}
+
+
+def test_missing_calls_are_transcript_ids_without_a_pre_row(db, tmp_path):
+    tool_audit.record("s1", "Read", {}, "toolu_seen")
+    _transcript(tmp_path / "p", "s1", ["toolu_seen", "toolu_lost1", "toolu_lost2"])
+    d = _day(tool_audit.handle_gaps(projects_dir=str(tmp_path / "p"), db=db))
+    assert d["missing"] == 2 and d["missing_sessions"] == {"s1": 2}
+
+
+def test_gaps_ignore_test_sessions_and_sidechains(db, tmp_path):
+    root = tmp_path / "p"
+    _transcript(root, "pytest-abc", ["toolu_t"])
+    _transcript(root, "real", ["toolu_side"], sidechain=True)
+    r = tool_audit.handle_gaps(projects_dir=str(root), db=db)
+    assert all(d["missing"] == 0 for d in r["days"])
+
+
+def test_gaps_reject_a_bad_date(db):
+    assert "error" in tool_audit.handle_gaps(since="yesterday", db=db)
+
+
+def test_calls_before_the_first_audit_row_are_not_gaps(db, tmp_path):
+    tool_audit.record("s1", "Read", {}, "toolu_first")
+    _transcript(tmp_path / "p", "s1", ["toolu_old"], stamp="2020-01-01T00:00:00+00:00")
+    r = tool_audit.handle_gaps(since="2020-01-01", projects_dir=str(tmp_path / "p"), db=db)
+    assert all(d["missing"] == 0 for d in r["days"])

@@ -30,6 +30,32 @@ def default_db() -> Path:
     return config.tool_hints_db
 
 
+FAILURE_LOG = "tool_audit_failures.log"
+
+
+def _note_failure(op: str, exc: Exception, session_id: str = "", tool_use_id: str = "", db=None) -> None:
+    """Append one line to a file beside the audit db and log a warning. Never raises.
+
+    A failed audit write cannot be counted in the audit db: the failure is usually the db
+    (locked, corrupt, unreachable). An append-only text file needs no sqlite, so the count
+    survives; `audit_gaps` reads it back (task:d1ec0221).
+    """
+    try:
+        from src.logger import get_logger
+        get_logger(__name__).warning("tool_audit: %s failed: %s", op, exc)
+    except Exception:
+        pass
+    try:
+        from datetime import datetime, timezone
+        base = Path(db).parent if db else default_db().parent
+        line = "\t".join((datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), op, session_id,
+                          tool_use_id, " ".join(str(exc).split())[:200]))
+        with open(base / FAILURE_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception:
+        pass
+
+
 def connect(db: Path | str | None = None) -> sqlite3.Connection:
     # 1 s: the PreToolUse http hook gives the whole request 2 s.
     conn = sqlite3.connect(str(db or default_db()), timeout=1)
@@ -87,8 +113,7 @@ def record(session_id: str, tool: str, tool_input=None, tool_use_id: str = "", c
         finally:
             conn.close()
     except Exception as exc:
-        from src.logger import get_logger
-        get_logger(__name__).warning("tool_audit: record failed: %s", exc)
+        _note_failure("record", exc, session_id, tool_use_id, db)
         return None
 
 
@@ -140,8 +165,7 @@ def record_result(session_id: str, tool: str, tool_response=None, tool_use_id: s
         finally:
             conn.close()
     except Exception as exc:
-        from src.logger import get_logger
-        get_logger(__name__).warning("tool_audit: record_result failed: %s", exc)
+        _note_failure("record_result", exc, session_id, tool_use_id, db)
         return False
 
 
@@ -180,8 +204,7 @@ def record_failure(session_id: str, tool: str, error=None, tool_use_id: str = ""
         finally:
             conn.close()
     except Exception as exc:
-        from src.logger import get_logger
-        get_logger(__name__).warning("tool_audit: record_failure failed: %s", exc)
+        _note_failure("record_failure", exc, session_id, tool_use_id, db)
         return False
 
 
@@ -203,8 +226,7 @@ def mark_decision(row_id: int | None, gate: str, decision: str, reason: str = ""
         finally:
             conn.close()
     except Exception as exc:
-        from src.logger import get_logger
-        get_logger(__name__).warning("tool_audit: mark_decision failed: %s", exc)
+        _note_failure("mark_decision", exc, db=db)
 
 
 def mark_blocked(row_id: int | None, reason: str = "", db=None, gate: str = "") -> None:
@@ -220,8 +242,12 @@ def mark_blocked(row_id: int | None, reason: str = "", db=None, gate: str = "") 
         finally:
             conn.close()
     except Exception as exc:
-        from src.logger import get_logger
-        get_logger(__name__).warning("tool_audit: mark_blocked failed: %s", exc)
+        _note_failure("mark_blocked", exc, db=db)
+
+
+# One definition of "unpaired", shared by handle_find and handle_gaps (task:d1ec0221).
+UNPAIRED_SQL = ("blocked = 0 AND NOT EXISTS (SELECT 1 FROM tool_audit_result r "
+                "WHERE r.session_id = tool_audit.session_id AND r.tool_use_id = tool_audit.tool_use_id)")
 
 
 def handle_find(search: str = "", tool: str = "", since: str = "", session: str = "",
@@ -261,8 +287,7 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
     if blocked:
         clauses.append("blocked = 1")
     if unpaired:
-        clauses.append("blocked = 0 AND NOT EXISTS (SELECT 1 FROM tool_audit_result r "
-                       "WHERE r.session_id = tool_audit.session_id AND r.tool_use_id = tool_audit.tool_use_id)")
+        clauses.append(UNPAIRED_SQL)
     if unreviewed:
         modes = [m.strip() for m in mode.split(",") if m.strip()] or list(UNREVIEWED_MODES)
         clauses.append(f"decision = 'none' AND permission_mode IN ({','.join('?' * len(modes))})")
@@ -280,3 +305,111 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
     finally:
         conn.close()
     return {"count": len(rows), "rows": [dict(r) for r in rows]}
+
+
+def _transcript_calls(projects: Path, since_epoch: float):
+    """Yield (session_id, tool_use_id, local day, UTC 'YYYY-MM-DD HH:MM:SS') for each main-thread tool_use in transcripts.
+
+    Only top-level <project>/<session>.jsonl files are read: subagent transcripts live in a
+    subdirectory and sidechain lines are skipped, since those calls need not reach PreToolUse
+    under the parent session id (task:d1ec0221).
+    """
+    from datetime import datetime, timezone
+    for f in projects.glob("*/*.jsonl"):
+        try:
+            if f.stat().st_mtime < since_epoch or f.stem.startswith(TEST_PREFIXES):
+                continue
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if '"tool_use"' not in line:
+                        continue
+                    try:
+                        o = json.loads(line)
+                    except ValueError:
+                        continue
+                    if o.get("isSidechain") or o.get("type") != "assistant":
+                        continue
+                    content = (o.get("message") or {}).get("content")
+                    if not isinstance(content, list):
+                        continue
+                    ts = str(o.get("timestamp") or "")
+                    try:
+                        when = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                    except ValueError:
+                        continue
+                    day, utc = when.astimezone().strftime("%Y-%m-%d"), when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id"):
+                            yield f.stem, b["id"], day, utc
+        except OSError:
+            continue
+
+
+def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", db=None) -> dict:
+    """Where the audit is missing data, per local day (task:d1ec0221).
+
+    Three gap types, each answering "did the hook server or an audit write fail?":
+
+    unpaired:       Pre rows with no outcome row, via the same definition as `tool_audit --unpaired`
+                    (cancelled and still-running calls count, so a few per session are normal).
+                    `sessions` lists those with at least `min_unpaired`.
+    write_failures: lines in tool_audit_failures.log, written when an audit write raised.
+    missing:        tool_use ids in the session transcript with no Pre row, i.e. calls the audit
+                    never saw (server down, hook timeout, write failure). Main-thread calls of
+                    non-test sessions made after the audit's first row only.
+
+    Args:
+        since: Local date "YYYY-MM-DD" (default: today). Bounds the transcript scan.
+        min_unpaired: Per-session unpaired count that earns a listing.
+        projects_dir: Transcript root (default ~/.claude/projects).
+    """
+    from datetime import date, datetime
+    since = since or date.today().isoformat()
+    try:
+        start = datetime.strptime(since[:10], "%Y-%m-%d")
+    except ValueError:
+        return {"error": f"unreadable --since {since!r}; use YYYY-MM-DD"}
+    days: dict[str, dict] = {}
+
+    def day(d):
+        return days.setdefault(d, {"unpaired": 0, "unpaired_sessions": {}, "write_failures": 0,
+                                   "missing": 0, "missing_sessions": {}})
+
+    base = Path(db).parent if db else default_db().parent
+    conn = connect(db)
+    try:
+        for d, sid, n in conn.execute(
+                f"SELECT date(ts, 'localtime') d, session_id, COUNT(*) FROM tool_audit "
+                f"WHERE ts >= datetime(?, 'utc') AND {UNPAIRED_SQL} GROUP BY d, session_id", (since[:10],)):
+            day(d)["unpaired"] += n
+            day(d)["unpaired_sessions"][sid] = n
+        first = conn.execute("SELECT MIN(ts) FROM tool_audit").fetchone()[0] or "9999"
+        audited: dict[str, set] = {}
+        for sid, tid in conn.execute("SELECT session_id, tool_use_id FROM tool_audit WHERE ts >= datetime(?, 'utc', '-1 day')",
+                                     (since[:10],)):
+            audited.setdefault(sid, set()).add(tid)
+    finally:
+        conn.close()
+
+    try:
+        for line in open(base / FAILURE_LOG, encoding="utf-8", errors="replace"):
+            ts = line.split("\t", 1)[0]
+            if ts[:10] >= since[:10]:
+                day(ts[:10])["write_failures"] += 1
+    except OSError:
+        pass
+
+    root = Path(projects_dir) if projects_dir else Path.home() / ".claude" / "projects"
+    for sid, tid, d, utc in _transcript_calls(root, start.timestamp()):
+        # Calls made before the audit's first row predate the audit; they are not gaps.
+        if d >= since[:10] and utc >= first and tid not in audited.get(sid, ()):
+            day(d)["missing"] += 1
+            day(d)["missing_sessions"][sid] = day(d)["missing_sessions"].get(sid, 0) + 1
+
+    out = []
+    for d in sorted(days, reverse=True):
+        r = days[d]
+        out.append({"day": d, "unpaired": r["unpaired"], "write_failures": r["write_failures"], "missing": r["missing"],
+                    "unpaired_sessions": {k: v for k, v in r["unpaired_sessions"].items() if v >= min_unpaired},
+                    "missing_sessions": r["missing_sessions"]})
+    return {"since": since[:10], "days": out}
