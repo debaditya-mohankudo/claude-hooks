@@ -193,3 +193,14 @@ def test_unreviewed_filter(db):
     rows = tool_audit.handle_find(unreviewed=True)["rows"]
     assert [r["permission_mode"] for r in rows] == ["dontAsk"] and rows[0]["tool"] == "Read"
     assert tool_audit.handle_find(unreviewed=True, mode="auto")["count"] == 1
+
+
+def test_server_route_hands_the_body_to_the_handler(db):
+    """A swapped body/timings pair in hooks.server once gave every handler the timings dict."""
+    from fastapi.testclient import TestClient
+    import hooks.server as server
+    with TestClient(server.app) as c:
+        c.post("/hook/PreToolUse", json={"tool_name": "Read", "session_id": "real-1", "tool_use_id": "t9",
+                                         "permission_mode": "auto", "tool_input": {}})
+    r = _row()
+    assert (r["tool"], r["permission_mode"]) == ("Read", "auto")

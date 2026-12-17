@@ -111,7 +111,7 @@ async def _run_hook(fn, body: dict, timings: dict | None = None):
             timings["pool_total"] = (time.perf_counter() - t0) * 1000
 
 
-def _with_effects(event: str, fn, env: dict | None, body: dict, timings: dict | None = None):
+def _with_effects(event: str, fn, env: dict | None, timings: dict | None, body: dict):
     t0 = time.perf_counter()
     try:
         effects.run(event, body, env)
