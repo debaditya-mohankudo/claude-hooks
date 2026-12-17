@@ -13,6 +13,7 @@ _log = get_logger(__name__)
 
 _SOUND_PATH = "/System/Library/Sounds/Glass.aiff"
 _DURATION_SECONDS = 3
+_PS_TIMEOUT_SECONDS = 1.0
 
 
 def live_claude_sessions() -> list[tuple[str, str]]:
@@ -25,13 +26,24 @@ def live_claude_sessions() -> list[tuple[str, str]]:
 
     Also backs GET /session/live in hooks/server.py.
     """
+    # Popen, not subprocess.run: run() kills a timed-out child and then waits for it
+    # again, which blocks as long as ps sits in uninterruptible I/O (a 2 s timeout once
+    # cost a 9.7 s Stop). Here the kill is best-effort and the child is abandoned.
+    proc = None
     try:
-        out = subprocess.run(
+        proc = subprocess.Popen(
             ["ps", "-eo", "pid=,etime=,comm="],
-            capture_output=True, text=True, timeout=2,
-        ).stdout
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, start_new_session=True,
+        )
+        out, _ = proc.communicate(timeout=_PS_TIMEOUT_SECONDS)
     except Exception as exc:
-        _log.warning("[stop] live session ps failed: %s", exc)
+        _log.warning("[stop] live session ps failed after %.1fs limit: %s", _PS_TIMEOUT_SECONDS, exc)
+        if proc is not None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
         return []
 
     sessions = []

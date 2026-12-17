@@ -90,30 +90,58 @@ def _warm_memory_connection() -> None:
 _session_locks: dict[str, threading.Lock] = {}
 
 
-def _run_serialised(session_id: str, fn, body: dict):
+def _run_serialised(session_id: str, fn, body: dict, timings: dict | None = None):
     # dict.setdefault is atomic under the GIL: two threads always get the same Lock.
+    t0 = time.perf_counter()
     with _session_locks.setdefault(session_id, threading.Lock()):
+        if timings is not None:
+            timings["lock_wait"] = (time.perf_counter() - t0) * 1000
         return fn(body)
 
 
-async def _run_hook(fn, body: dict):
+async def _run_hook(fn, body: dict, timings: dict | None = None):
     """Run a synchronous hook body in the threadpool, serialised per session."""
-    return await run_in_threadpool(_run_serialised, str(body.get("session_id") or ""), fn, body)
+    t0 = time.perf_counter()
+    try:
+        return await run_in_threadpool(
+            _run_serialised, str(body.get("session_id") or ""), fn, body, timings)
+    finally:
+        if timings is not None:
+            # threadpool total: queue + lock wait + effects + handler
+            timings["pool_total"] = (time.perf_counter() - t0) * 1000
 
 
-def _with_effects(event: str, fn, env: dict | None, body: dict):
-    effects.run(event, body, env)
-    return fn(body)
+def _with_effects(event: str, fn, env: dict | None, body: dict, timings: dict | None = None):
+    t0 = time.perf_counter()
+    try:
+        effects.run(event, body, env)
+    finally:
+        if timings is not None:
+            timings["effects"] = (time.perf_counter() - t0) * 1000
+    t1 = time.perf_counter()
+    try:
+        return fn(body)
+    finally:
+        if timings is not None:
+            timings["handler"] = (time.perf_counter() - t1) * 1000
+
+
+def _fmt_timings(timings: dict) -> str:
+    return " ".join(f"{k}={v:.0f}ms" for k, v in timings.items())
 
 
 async def _run_event(request: Request, event: str, fn):
     """The one wrapper every hook route goes through: parse the body, apply client.py's
     cwd fallback, run the local effects the session asked for (hooks/effects.py), then
     the event's handler, serialised per session. Returns (body, handler result)."""
+    timings: dict = {}
+    request.state.timings = timings
+    t0 = time.perf_counter()
     body = await _safe_json(request)
+    timings["parse"] = (time.perf_counter() - t0) * 1000
     env = effects.session_env(request.headers)
     effects.prepare(body, env)
-    return body, await _run_hook(partial(_with_effects, event, fn, env), body)
+    return body, await _run_hook(partial(_with_effects, event, fn, env, timings), body, timings)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -163,7 +191,9 @@ async def log_requests(request: Request, call_next):
     elapsed = int((time.perf_counter() - t0) * 1000)
     line = ("HTTP %s %s → %d  %dms", request.method, request.url.path, response.status_code, elapsed)
     if request.url.path.startswith("/hook/") and elapsed >= HOOK_CLIENT_TIMEOUT_MS:
-        _slog.warning("HOOK TIMEOUT (client gave up, failed open): " + line[0], *line[1:])
+        stages = _fmt_timings(getattr(request.state, "timings", None) or {})
+        _slog.warning("HOOK TIMEOUT (client gave up, failed open): " + line[0] + "  stages: %s",
+                      *line[1:], stages or "none recorded")
     elif response.status_code >= 400:
         _slog.warning("HOOK ERROR RESPONSE: " + line[0], *line[1:])
     else:
