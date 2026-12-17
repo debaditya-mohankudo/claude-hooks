@@ -308,6 +308,10 @@ def _handle_post_tool_use(hook_input: dict) -> dict | None:
 
     log.info("PTU enter: session=%s tool=%s duration_ms=%.0f", session_id[:8], tool_name, duration_ms)
     log.debug("tool_response raw: %r", tool_response)
+    # Outcome row first, in its own transaction, before any other side effect (task:54b02910).
+    from src.tools import tool_audit
+    tool_audit.record_result(session_id, tool_name, hook_input.get("tool_response"),
+                             hook_input.get("tool_use_id", ""))
     # Before every early return below, so a loaded skill is never missed.
     if tool_name == "Skill" and isinstance(tool_input, dict):
         from hooks import skill_reminder

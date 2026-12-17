@@ -11,12 +11,13 @@ first because mask() slows sharply on long inputs (task:d9935ce0).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 from pathlib import Path
 
-from src.db.schema import TOOL_AUDIT_DDL, TOOL_AUDIT_INDEX
+from src.db.schema import TOOL_AUDIT_DDL, TOOL_AUDIT_INDEX, TOOL_AUDIT_RESULT_DDL
 from src.tools.bash_audit import _NAME, MASK, MAX_LIMIT, TEST_PREFIXES, _like, mask
 
 MAX_INPUT = 4096
@@ -33,6 +34,7 @@ def connect(db: Path | str | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db or default_db()), timeout=1)
     conn.execute(TOOL_AUDIT_DDL)
     conn.execute(TOOL_AUDIT_INDEX)
+    conn.execute(TOOL_AUDIT_RESULT_DDL)
     return conn
 
 
@@ -83,6 +85,59 @@ def record(session_id: str, tool: str, tool_input=None, tool_use_id: str = "", c
         return None
 
 
+def _error_flag(response) -> int | None:
+    """1/0 when the response says so, None when it carries no signal."""
+    if isinstance(response, dict):
+        if response.get("is_error") or response.get("isError") or response.get("error") \
+                or response.get("interrupted"):
+            return 1
+        if "is_error" in response or "isError" in response:
+            return 0
+    return None
+
+
+def _digest(response) -> tuple[str, int]:
+    try:
+        text = response if isinstance(response, str) else json.dumps(
+            response, sort_keys=True, ensure_ascii=False, default=str)
+    except Exception:
+        text = str(response)
+    raw = text.encode("utf-8", "replace")
+    return hashlib.sha256(raw).hexdigest(), len(raw)
+
+
+def record_result(session_id: str, tool: str, tool_response=None, tool_use_id: str = "",
+                  db=None) -> bool:
+    """Store the PostToolUse outcome paired to the Pre row by tool_use_id. Never raises.
+
+    No body is kept: sha256 and byte length only. Without a tool_use_id nothing can be
+    paired, so nothing is written. A repeated (session, tool_use_id) is ignored.
+    """
+    if not tool or not session_id or session_id.startswith(TEST_PREFIXES):
+        return False
+    if not tool_use_id:
+        from src.logger import get_logger
+        get_logger(__name__).warning("tool_audit: result for %s has no tool_use_id; not recorded", tool)
+        return False
+    try:
+        sha, size = _digest(tool_response)
+        conn = connect(db)
+        try:
+            with conn:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO tool_audit_result "
+                    "(session_id, tool_use_id, tool, is_error, output_sha256, output_bytes) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (session_id, tool_use_id, tool, _error_flag(tool_response), sha, size))
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+    except Exception as exc:
+        from src.logger import get_logger
+        get_logger(__name__).warning("tool_audit: record_result failed: %s", exc)
+        return False
+
+
 def mark_blocked(row_id: int | None, reason: str = "", db=None) -> None:
     """Flag a recorded call as denied by a gate. Never raises."""
     if row_id is None:
@@ -101,7 +156,7 @@ def mark_blocked(row_id: int | None, reason: str = "", db=None) -> None:
 
 
 def handle_find(search: str = "", tool: str = "", since: str = "", session: str = "",
-                blocked: bool = False, limit: int = 50, db=None) -> dict:
+                blocked: bool = False, unpaired: bool = False, limit: int = 50, db=None) -> dict:
     """Audited tool calls, newest first.
 
     Args:
@@ -110,6 +165,8 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
         since:   Local date or time, "YYYY-MM-DD[ HH:MM[:SS]]".
         session: Session id, or its first characters.
         blocked: Only calls a hook gate denied.
+        unpaired: Only calls with no recorded outcome (not denied by a gate). A failed or
+                  interrupted call also lands here: PostToolUse does not fire for it.
         limit:   Max rows (default 50, max 1000).
     """
     clauses, params = [], []
@@ -127,6 +184,9 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
         params.append(_like(session)[1:])
     if blocked:
         clauses.append("blocked = 1")
+    if unpaired:
+        clauses.append("blocked = 0 AND NOT EXISTS (SELECT 1 FROM tool_audit_result r "
+                       "WHERE r.session_id = tool_audit.session_id AND r.tool_use_id = tool_audit.tool_use_id)")
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     conn = connect(db)
     try:

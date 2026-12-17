@@ -89,3 +89,39 @@ def test_masks_json_shaped_secrets(db):
                                               "body": '{"access_token": "hunter2"}', "path": "/ok"})
     text = tool_audit.handle_find()["rows"][0]["input_json"]
     assert "hunter2" not in text and "/ok" in text
+
+
+def test_result_pairs_and_unpaired_query(db):
+    tool_audit.record("s1", "Bash", {"command": "ls"}, "t1")
+    tool_audit.record("s1", "Bash", {"command": "false"}, "t2")
+    tool_audit.record("s1", "Read", {"file_path": "/x"}, "t3")
+    tool_audit.mark_blocked(3, "denied", db)
+    assert tool_audit.record_result("s1", "Bash", {"stdout": "a.txt", "interrupted": False}, "t1")
+    ids = [r["tool_use_id"] for r in tool_audit.handle_find(unpaired=True)["rows"]]
+    assert ids == ["t2"]            # t1 paired, t3 blocked by a gate
+    conn = sqlite3.connect(db)
+    sha, size, err = conn.execute(
+        "SELECT output_sha256, output_bytes, is_error FROM tool_audit_result WHERE tool_use_id='t1'").fetchone()
+    assert len(sha) == 64 and size > 0 and err is None
+
+
+def test_result_stores_no_body_and_flags_error(db):
+    tool_audit.record_result("s1", "Bash", {"stdout": "SECRETBODY", "is_error": True}, "t1")
+    conn = sqlite3.connect(db)
+    assert "SECRETBODY" not in " ".join(str(v) for row in conn.execute("SELECT * FROM tool_audit_result") for v in row)
+    assert conn.execute("SELECT is_error FROM tool_audit_result").fetchone()[0] == 1
+
+
+def test_result_without_tool_use_id_or_test_session_is_skipped(db):
+    assert tool_audit.record_result("s1", "Bash", {}, "") is False
+    assert tool_audit.record_result("pytest-1", "Bash", {}, "t1") is False
+    assert not db.exists()
+
+
+def test_result_never_raises_and_is_idempotent(db):
+    class Bad:
+        def __str__(self): raise RuntimeError("x")
+    assert tool_audit.record_result("s1", "Bash", "plain string", "t1") is True
+    assert tool_audit.record_result("s1", "Bash", "plain string", "t1") is False
+    tool_audit.record_result("s1", "Bash", Bad(), "t2")      # must not raise
+    assert tool_audit.record_result("s1", "Bash", {}, "t3", db="/nonexistent/dir/x.sqlite") is False

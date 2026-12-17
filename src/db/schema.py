@@ -217,6 +217,23 @@ CREATE TABLE IF NOT EXISTS tool_audit (
 """
 TOOL_AUDIT_INDEX = "CREATE INDEX IF NOT EXISTS tool_audit_use ON tool_audit (session_id, tool_use_id)"
 
+# One outcome per PostToolUse (task:54b02910), paired to tool_audit on (session_id, tool_use_id).
+# Never holds the output body: only a sha256 and byte length. is_error is NULL when the
+# response carries no error signal either way.
+TOOL_AUDIT_RESULT_DDL = """
+CREATE TABLE IF NOT EXISTS tool_audit_result (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts           TIMESTAMP DEFAULT (datetime('now')),
+    session_id   TEXT,
+    tool_use_id  TEXT,
+    tool         TEXT,
+    is_error     INTEGER,
+    output_sha256 TEXT,
+    output_bytes INTEGER,
+    UNIQUE (session_id, tool_use_id)
+)
+"""
+
 
 def migrate_tool_hints_db(conn: sqlite3.Connection) -> None:
     """Additive migrations for tool_hints.sqlite."""
