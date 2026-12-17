@@ -1,7 +1,7 @@
 """One advisory note when a skill's action runs without the skill (task:df16e538).
 
-`git add`/`git commit` without /commit, `mac memory add` without /add-memory and
-`mac vault write` without /vault-save each earn one note per session. The note
+`git add`/`git commit` without /commit and `mac memory add` without /add-memory
+each earn one note per session (no note for `mac vault` writes). The note
 never blocks or approves a call. What a session has loaded is kept here, apart
 from `_skill_memories._SKILLS_RUN`: that list drives the skill-tag nudge, which
 typed slash commands must not change.
@@ -29,8 +29,6 @@ _SHOWN: OrderedDict[str, set[str]] = OrderedDict()
 _MAC_SKILL = {
     "mac memory add": "add-memory",
     "mac memory add_batch": "add-memory",
-    "mac vault write": "vault-save",
-    "mac vault append": "vault-save",
 }
 _VAULT_WRITE = re.compile(r"mac vault (write|append)\b")
 # A whole heredoc: `<<EOF`, the rest of that line, the body, the closing line.
@@ -44,7 +42,6 @@ _WRAPPERS = {"sudo", "nohup", "time", "env", "nice", "exec", "command",
 _NOTES = {
     "commit": "`git add`/`git commit` is running and /commit is not loaded in this session.",
     "add-memory": "`mac memory add` is running and /add-memory is not loaded in this session.",
-    "vault-save": "A `mac vault` write is running and /vault-save is not loaded in this session.",
 }
 
 

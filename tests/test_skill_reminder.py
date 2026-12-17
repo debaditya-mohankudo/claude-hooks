@@ -44,8 +44,6 @@ VAULT_HEREDOC = "mac vault write \"a/b.md\" \"$(cat <<'EOF'\n# t\nit's \"odd\nEO
     ("FOO=1 git add x && ls", "commit"),
     ("mac memory add slug --type feedback", "add-memory"),
     ("mac memory add_batch --memories-file /tmp/m.json", "add-memory"),
-    ("~/bin/mac vault append n.md hi", "vault-save"),
-    (VAULT_HEREDOC, "vault-save"),
 ])
 def test_triggers_name_the_skill(command, skill):
     assert f"`{skill}` skill" in note(command)
@@ -63,6 +61,8 @@ def test_triggers_name_the_skill(command, skill):
     "mac vault write -h",
     "mac memory get slug",
     "mac vault read n.md",
+    "~/bin/mac vault append n.md hi",
+    VAULT_HEREDOC,
 ])
 def test_non_matches_are_silent(command):
     assert note(command) == ""
@@ -106,10 +106,10 @@ def test_a_skill_that_prescribes_vault_writes_suppresses_the_vault_note(tmp_path
     assert note("git add .")  # only the vault note is suppressed
 
 
-def test_a_skill_without_vault_writes_does_not_suppress(tmp_path):
+def test_vault_writes_earn_no_note(tmp_path):
     write_skill(tmp_path, "other", "uses mac vault read")
     load_by_tool("other")
-    assert "vault-save" in note("mac vault write a.md hi")
+    assert note("mac vault write a.md hi") == ""
 
 
 def test_denied_call_does_not_use_up_the_note(monkeypatch):
