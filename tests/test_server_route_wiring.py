@@ -20,6 +20,8 @@ ROUTES = [
     ("PostToolUse", "_handle_post_tool_use"),
     ("PostToolUseFailure", "_handle_post_tool_use_failure"),
     ("Stop", "_handle_stop"),
+    ("Interrupt", "_handle_interrupt"),
+    ("StopFailure", "_handle_stop_failure"),
     ("SessionStart", "_handle_session_start"),
     ("SessionEnd", "_handle_session_end"),
 ]

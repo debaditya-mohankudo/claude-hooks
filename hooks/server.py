@@ -1,6 +1,6 @@
 """FastAPI hook server — persistent process replacing per-invocation subprocess dispatcher.
 
-Routes: POST /hook/{event} for UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure | Stop | SessionStart | SessionEnd | Notification
+Routes: POST /hook/{event} for UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure | Stop | Interrupt | StopFailure | SessionStart | SessionEnd | Notification
 State:  hooks/session_store.py — a per-session dict, in-process, lost on a server restart
         (task:31fb711d removed the LangGraph graph and its MemorySaver checkpointer).
 Launch: uvicorn hooks.server:app --host 127.0.0.1 --port 8766
@@ -288,6 +288,22 @@ async def post_tool_use_failure(request: Request):
     from hooks.dispatcher import _handle_post_tool_use_failure
     _, result = await _run_event(request, "PostToolUseFailure", _handle_post_tool_use_failure)
     return JSONResponse(content=result or {})
+
+
+@app.post("/hook/Interrupt")
+async def interrupt(request: Request):
+    """Interrupt hook (Esc) — writes one turn_event row, nothing else (task:09bba222)."""
+    from hooks.dispatcher import _handle_interrupt
+    await _run_event(request, "Interrupt", _handle_interrupt)
+    return JSONResponse(content={})
+
+
+@app.post("/hook/StopFailure")
+async def stop_failure(request: Request):
+    """StopFailure hook (API-error turn) — writes one turn_event row, nothing else (task:09bba222)."""
+    from hooks.dispatcher import _handle_stop_failure
+    await _run_event(request, "StopFailure", _handle_stop_failure)
+    return JSONResponse(content={})
 
 
 @app.post("/hook/Stop")

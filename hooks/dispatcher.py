@@ -309,6 +309,20 @@ def _handle_post_tool_use_failure(hook_input: dict) -> dict | None:
     return None
 
 
+def _handle_interrupt(hook_input: dict) -> dict | None:
+    """Interrupt (Esc): one turn_event row, nothing else. Observe-only (task:09bba222)."""
+    from src.tools import tool_audit
+    tool_audit.record_turn_event("Interrupt", hook_input)
+    return None
+
+
+def _handle_stop_failure(hook_input: dict) -> dict | None:
+    """StopFailure (API-error turn): one turn_event row, nothing else. Observe-only (task:09bba222)."""
+    from src.tools import tool_audit
+    tool_audit.record_turn_event("StopFailure", hook_input)
+    return None
+
+
 def _handle_post_tool_use(hook_input: dict) -> dict | None:
     from core.tool_registry import strip_mcp_prefix
 
@@ -756,6 +770,8 @@ _HANDLERS = {
     "PostToolUseFailure": _handle_post_tool_use_failure,
     "PreToolUse":       _handle_pre_tool_use,
     "Stop":             _handle_stop,
+    "Interrupt":        _handle_interrupt,
+    "StopFailure":      _handle_stop_failure,
     "SessionStart":     _handle_session_start,
     "SessionEnd":       _handle_session_end,
 }

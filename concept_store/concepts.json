@@ -1049,7 +1049,8 @@
         "record_failure (PostToolUseFailure, task:da9151fc) writes the same tool_audit_result row with is_error=1 and the sha256 and length of the `error` string only, never its text; it skips a missing tool_use_id and test sessions, never raises, and upgrades an existing is_error NULL row to 1.",
         "_handle_post_tool_use_failure writes only that outcome row: none of PostToolUse's timeline, commit_link, skill, WebSearch or nudge side effects. POST /hook/PostToolUseFailure is a _run_event route and is pinned in tests/test_server_route_wiring.py ROUTES.",
         "handle_gaps (`mac hooks audit_gaps [--since] [--min-unpaired]`) returns per local day: unpaired (via UNPAIRED_SQL, the one definition shared with handle_find), write_failures (from tool_audit_failures.log beside the audit db) and missing (main-thread transcript tool_use ids with no Pre row), each with per-session counts (task:d1ec0221).",
-        "A failed audit write is appended to tool_audit_failures.log, a tab-separated file beside the db and not a table, because the usual cause is the db itself; a test where connect() raises asserts the failure is still counted (task:d1ec0221)."
+        "A failed audit write is appended to tool_audit_failures.log, a tab-separated file beside the db and not a table, because the usual cause is the db itself; a test where connect() raises asserts the failure is still counted (task:d1ec0221).",
+        "record_turn_event (Interrupt and StopFailure hooks, task:09bba222) writes one turn_event row: event, a reason cut to 80 chars, tool_use_id if present and the payload's key names, never a message body; it never raises, skips test sessions, and the handlers return None so neither event can block. Both routes are pinned in tests/test_server_route_wiring.py ROUTES, and tests/test_tool_audit.py asserts ~/.claude/settings.json registers both."
       ],
       "created_at": "2026-12-17T05:29:52.181009+00:00",
       "description": "Audit tables for Claude Code tool calls: tool_audit records every PreToolUse call for every tool (not only Bash) with permission_mode, gate and decision, and tool_audit_result records the PostToolUse or PostToolUseFailure outcome paired on tool_use_id. Read with `mac hooks tool_audit` (`--unpaired` lists calls with no outcome row, `--unreviewed` lists calls no hook of ours reviewed). `mac hooks audit_gaps` reports where the audit itself is missing data.",
@@ -1065,7 +1066,10 @@
         "src/tools/tool_audit.py:handle_gaps",
         "src/tools/tool_audit.py:UNPAIRED_SQL",
         "src/tools/tool_audit.py:_transcript_calls",
-        "src/tools/tool_audit.py:_note_failure"
+        "src/tools/tool_audit.py:_note_failure",
+        "src/tools/tool_audit.py:record_turn_event",
+        "hooks/dispatcher.py:_handle_interrupt",
+        "hooks/dispatcher.py:_handle_stop_failure"
       ],
       "invariants": [
         "Every string value in tool_input is capped at 256 chars before masking, then the whole text at 4096, because bash_audit.mask() is super-linear on long input; a secret longer than 256 chars in one value is cut, not stored.",
@@ -1081,7 +1085,8 @@
         "In practice is_error is 1 or NULL: NULL means no signal, not success, because real PostToolUse responses carry no is_error key. record_result still stores 0 if a response ever carries is_error false, and record_failure upgrades only NULL, so a stored 0 stays 0 (pinned by tests/test_tool_audit.py test_failure_upgrades_a_null_row_but_keeps_other_flags).",
         "The missing scan reads only top-level <project>/<session>.jsonl, skips sidechain lines and TEST_PREFIXES sessions, and starts at the audit's first row; before that bound it listed 339 false gaps on 2026-12-16 (task:d1ec0221).",
         "audit_gaps numbers are only an outage signal once read against time: on 2026-12-17 the first run showed unpaired 301 and missing 22, all explained by the outcome writer shipping at 11:03, the swapped route arguments 11:18-11:33, and a server restart 11:29-11:34. unpaired is not bounded below at the first outcome row, so a rollout day reads as an outage (task:d1ec0221 introspection).",
-        "No sidechain tool_use lines existed in 24h of real transcripts (0 of 1124), so the sidechain exclusion in the missing scan is pinned only by its test, not by real data."
+        "No sidechain tool_use lines existed in 24h of real transcripts (0 of 1124), so the sidechain exclusion in the missing scan is pinned only by its test, not by real data.",
+        "Interrupt payload verified live 2026-12-17: it carries reason (stop on an Esc), session_id, prompt_id, transcript_path, cwd, model, effort, permission_mode, context_window, source, via and hook_event_name, and no tool_use_id, so an interrupt cannot be joined to the call it cancelled by id; the only link is session_id plus time (the Interrupt row landed 2 s after the unpaired Bash call). Interrupts are read beside --unpaired, they write no outcome row. The StopFailure payload is still unverified (no real event seen): `reason` falls back through reason/error_type/error/matcher and payload_keys records what arrives. turn_event rows appear only after the hook server restarts on this code (restarted 2026-12-17)."
       ],
       "last_validated": "2026-12-17T07:03:10.765157+00:00",
       "module": "src/tools/tool_audit.py",

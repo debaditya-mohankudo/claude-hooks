@@ -17,7 +17,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from src.db.schema import TOOL_AUDIT_DDL, TOOL_AUDIT_INDEX, TOOL_AUDIT_NEW_COLUMNS, TOOL_AUDIT_RESULT_DDL
+from src.db.schema import TOOL_AUDIT_DDL, TOOL_AUDIT_INDEX, TOOL_AUDIT_NEW_COLUMNS, TOOL_AUDIT_RESULT_DDL, TURN_EVENT_DDL
 from src.tools.bash_audit import _NAME, MASK, MAX_LIMIT, TEST_PREFIXES, _like, mask
 
 MAX_INPUT = 4096
@@ -66,6 +66,7 @@ def connect(db: Path | str | None = None) -> sqlite3.Connection:
             conn.execute(f"ALTER TABLE tool_audit ADD COLUMN {col} {decl}")
     conn.execute(TOOL_AUDIT_INDEX)
     conn.execute(TOOL_AUDIT_RESULT_DDL)
+    conn.execute(TURN_EVENT_DDL)
     return conn
 
 
@@ -205,6 +206,39 @@ def record_failure(session_id: str, tool: str, error=None, tool_use_id: str = ""
             conn.close()
     except Exception as exc:
         _note_failure("record_failure", exc, session_id, tool_use_id, db)
+        return False
+
+
+TURN_EVENTS = ("Interrupt", "StopFailure")
+_REASON_KEYS = ("reason", "error_type", "error", "matcher")
+
+
+def record_turn_event(event: str, hook_input: dict, db=None) -> bool:
+    """Store an Interrupt or StopFailure event in turn_event. Never raises, never blocks.
+
+    Only the reason (first of reason/error_type/error/matcher, cut to 80 chars), the
+    tool_use_id if present and the payload's key names are kept; no message body. The
+    Esc-cancel gap (a cancelled call leaves no outcome row, task:da9151fc) is closed by
+    reading these rows beside --unpaired, not by writing a fake outcome (task:09bba222).
+    """
+    session_id = hook_input.get("session_id", "") if isinstance(hook_input, dict) else ""
+    if event not in TURN_EVENTS or not session_id or session_id.startswith(TEST_PREFIXES):
+        return False
+    try:
+        reason = next((str(hook_input[k]) for k in _REASON_KEYS if hook_input.get(k)), "")[:80]
+        conn = connect(db)
+        try:
+            with conn:
+                conn.execute(
+                    "INSERT INTO turn_event (session_id, event, reason, tool_use_id, payload_keys) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (session_id, event, reason, str(hook_input.get("tool_use_id", "")),
+                     ",".join(sorted(hook_input))))
+            return True
+        finally:
+            conn.close()
+    except Exception as exc:
+        _note_failure("record_turn_event", exc, session_id, "", db)
         return False
 
 

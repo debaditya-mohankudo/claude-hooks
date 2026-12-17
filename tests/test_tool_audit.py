@@ -308,3 +308,57 @@ def test_calls_before_the_first_audit_row_are_not_gaps(db, tmp_path):
     _transcript(tmp_path / "p", "s1", ["toolu_old"], stamp="2020-01-01T00:00:00+00:00")
     r = tool_audit.handle_gaps(since="2020-01-01", projects_dir=str(tmp_path / "p"), db=db)
     assert all(d["missing"] == 0 for d in r["days"])
+
+
+# ── Interrupt / StopFailure (task:09bba222) ───────────────────────────────────
+
+def _turn_rows(path):
+    import sqlite3
+    c = sqlite3.connect(path)
+    try:
+        return c.execute("SELECT event, reason, tool_use_id, payload_keys FROM turn_event ORDER BY id").fetchall()
+    finally:
+        c.close()
+
+
+def test_interrupt_and_stop_failure_write_one_row_each(tmp_path):
+    path = tmp_path / "t.sqlite"
+    assert tool_audit.record_turn_event("Interrupt", {"session_id": "s1", "reason": "stop"}, db=path)
+    assert tool_audit.record_turn_event("StopFailure", {"session_id": "s1", "error_type": "rate_limit",
+                                                         "last_assistant_message": "SECRET BODY"}, db=path)
+    rows = _turn_rows(path)
+    assert [r[:2] for r in rows] == [("Interrupt", "stop"), ("StopFailure", "rate_limit")]
+    assert "SECRET BODY" not in str(rows)           # key names only, never bodies
+    assert "last_assistant_message" in rows[1][3]
+
+
+def test_turn_event_ignores_other_events_tests_and_garbage(tmp_path):
+    path = tmp_path / "t.sqlite"
+    assert not tool_audit.record_turn_event("Stop", {"session_id": "s1"}, db=path)
+    assert not tool_audit.record_turn_event("Interrupt", {"session_id": "test-x"}, db=path)
+    assert not tool_audit.record_turn_event("Interrupt", {}, db=path)
+    assert not tool_audit.record_turn_event("Interrupt", None, db=path)
+
+
+def test_turn_event_fails_open_when_the_db_is_unreachable(tmp_path):
+    assert tool_audit.record_turn_event(
+        "Interrupt", {"session_id": "s1"}, db=tmp_path / "missing" / "x.sqlite") is False
+
+
+def test_handlers_return_nothing_so_they_cannot_block(monkeypatch):
+    import hooks.dispatcher as d
+    seen = []
+    monkeypatch.setattr(tool_audit, "record_turn_event", lambda ev, body, db=None: seen.append(ev))
+    assert d._handle_interrupt({"session_id": "s1"}) is None
+    assert d._handle_stop_failure({"session_id": "s1"}) is None
+    assert seen == ["Interrupt", "StopFailure"]
+    assert {"Interrupt", "StopFailure"} <= set(d._HANDLERS)
+
+
+def test_settings_registers_both_events():
+    import json
+    from pathlib import Path
+    hooks = json.loads((Path.home() / ".claude" / "settings.json").read_text())["hooks"]
+    for ev in ("Interrupt", "StopFailure"):
+        urls = [h.get("url", "") for g in hooks.get(ev, []) for h in g["hooks"]]
+        assert any(u.endswith(f"/hook/{ev}") for u in urls), f"{ev} not registered in settings.json"

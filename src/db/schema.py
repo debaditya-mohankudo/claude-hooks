@@ -255,6 +255,21 @@ CREATE TABLE IF NOT EXISTS tool_audit_result (
 )
 """
 
+# One row per Interrupt (Esc) or StopFailure (API-error turn) event (task:09bba222). Observe-only.
+# `reason` is the first of reason/error_type/error/matcher the payload carries; `payload_keys`
+# lists the payload's key names so the live schema is visible. No message bodies are kept.
+TURN_EVENT_DDL = """
+CREATE TABLE IF NOT EXISTS turn_event (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts           TIMESTAMP DEFAULT (datetime('now')),
+    session_id   TEXT,
+    event        TEXT NOT NULL,
+    reason       TEXT,
+    tool_use_id  TEXT,
+    payload_keys TEXT
+)
+"""
+
 
 def migrate_tool_hints_db(conn: sqlite3.Connection) -> None:
     """Additive migrations for tool_hints.sqlite."""
