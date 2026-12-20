@@ -251,8 +251,11 @@ class TestTmpCwdFixedMemories:
         yield db
         object.__setattr__(base_cfg, "memory_db", original)
 
-    def test_tmp_cwd_injects_known_fixture_memories(self, client, fixture_memory_db):
-        r = client.post("/hook/UserPromptSubmit", json={
+    def test_tmp_cwd_injects_known_fixture_memories(self, client, fixture_memory_db, monkeypatch):
+        from hooks import dispatcher
+        # Per-prompt injection is off by default (task:f8b2c38e); this covers the path when it is on.
+        monkeypatch.setattr(dispatcher, "config", dispatcher.config.model_copy(update={"memory_prompt_inject": True}))
+        r =client.post("/hook/UserPromptSubmit", json={
             "session_id": "api-test-tmp-memories",
             "cwd": "/tmp",
             "prompt": "integration test fixture cwd tmp sentinel alpha beta",
