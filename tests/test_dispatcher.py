@@ -275,16 +275,7 @@ def test_extract_prompt_preserves_hyphenated_command_name_tag():
 
 
 
-# ---------------------------------------------------------------------------
-# _shell_commands: the program names the skill reminder looks at
-# ---------------------------------------------------------------------------
-
-from dispatcher import _shell_commands
-
-
-def test_shell_commands_drops_quotes_comments_heredocs_and_redirects():
-    command = "echo 'a; b' > out # c; d\ncat <<EOF\ngit add .\nEOF\nls && pwd"
-    assert _shell_commands(command) == [["echo", "a; b"], ["cat"], ["ls"], ["pwd"]]
+# _shell_commands moved to hooks/core/shell_command.py (task:894b0c66); its tests are in tests/test_shell_command.py.
 
 
 def test_prompt_memory_retrieval_is_skipped_when_suspended(monkeypatch):

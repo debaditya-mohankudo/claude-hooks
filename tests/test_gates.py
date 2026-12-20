@@ -478,3 +478,24 @@ def test_amend_against_unreadable_repo_fails_open_to_deny():
     ctx = _git_ctx(f'{_G} -C /nonexistent/repo/path {_C} --amend --no-edit')
     deny, _ = GitCommitGate().verify(ctx)
     assert deny
+
+
+# ---------------------------------------------------------------------------
+# GitCommitGate — detection through the shared reader (task:894b0c66)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command", [
+    f'nice {_G} {_C} -m "no id"',
+    f'if {_G} {_C} -m "no id"; then echo ok; fi',
+    f'{{ {_G} {_C} -m "no id"; }}',
+    f"{_G} {_C} -m $'it\\'s'",
+])
+def test_detection_catches_forms_the_old_splitter_missed(command):
+    deny, _ = GitCommitGate().verify(_git_ctx(command))
+    assert deny
+
+
+def test_detection_ignores_commit_text_in_a_heredoc_body():
+    """The gate used to deny this: a script whose heredoc body mentions a commit."""
+    deny, _ = GitCommitGate().verify(_git_ctx(f"cat <<'EOF' > notes.txt\n{_G} {_C} -m x\nEOF"))
+    assert not deny

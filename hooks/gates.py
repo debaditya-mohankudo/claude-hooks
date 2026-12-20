@@ -12,7 +12,6 @@ model's claims) counts as fact. Gates enforce this.
 """
 from __future__ import annotations
 
-import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,75 +92,26 @@ class Gate(ABC):
 # ---------------------------------------------------------------------------
 
 import re as _re
-import shlex as _shlex
 import subprocess as _subprocess
+
+from hooks.core.shell_command import expand_path as _expand_path, git_calls
 
 _TASK_ID_RE = _re.compile(r'task:[a-f0-9]{6,}')
 
-# Commit detection asks a question about each shell segment's COMMAND WORD,
-# not about whether "git" and "commit" both appear somewhere in the blob.
+# Commit detection asks a question about each simple command's COMMAND WORD, not
+# about whether "git" and "commit" both appear somewhere in the blob. The
+# previous regex — git\s+(?:(?!commit\b)\S+\s+)*commit\b — bridged any distance
+# between a `git` token and a later `commit` token, so `git status` followed by
+# `echo "nothing to commit"` was denied (task:e247268e).
 #
-# The previous regex — git\s+(?:(?!commit\b)\S+\s+)*commit\b — had an unbounded
-# middle group over \S+\s+, and \s matches newlines, so it bridged any distance
-# between a `git` token and a later `commit` token: across newlines, &&, ;, and
-# shell comments. `git status` followed by `echo "nothing to commit"` was denied,
-# as was a read-only script that merely contained the words as string literals.
-# That contradicted this gate's own contract that non-commit calls pass through
-# (task:e247268e).
-_SEGMENT_SPLIT_RE = _re.compile(r'\n|;|&&|\|\||\||\(|\)|&')
-
-#: git global flags that consume the FOLLOWING token as their value. The `--x=y`
-#: spellings need no entry — the value rides along in the same token.
-_GIT_VALUE_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree",
-                              "--exec-path", "--namespace"})
-
-#: Wrappers that may precede git without changing what is being run.
-_COMMAND_WRAPPERS = frozenset({"sudo", "env", "time", "nohup", "command", "exec"})
-
-#: Matches a leading VAR=value environment assignment.
-_ENV_ASSIGN_RE = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+# Removed (task:894b0c66): the per-segment splitter and shlex reader this module
+# used to carry (_SEGMENT_SPLIT_RE, _segment_is_git_commit, _is_git_commit), the
+# private wrapper list and the shlex import. Splitting on ; && | ( before reading
+# quotes denied calls that only contained commit text in a quoted string or
+# heredoc. Detection now lives in hooks/core/shell_command.py, shared with the
+# commit linker, the skill reminder and the timeline.
 
 
-def _segment_is_git_commit(segment: str) -> bool:
-    """True when this one shell segment actually invokes a commit."""
-    try:
-        tokens = _shlex.split(segment, comments=True)
-    except ValueError:
-        # Unbalanced quotes are routine here: heredocs and $(...) fragments get
-        # split mid-quote. Degrade to a dumb split rather than raise — this gate
-        # denies Bash, so an escaping exception would break every Bash call.
-        tokens = segment.split()
-
-    i = 0
-    while i < len(tokens) and (_ENV_ASSIGN_RE.match(tokens[i]) or tokens[i] in _COMMAND_WRAPPERS):
-        i += 1
-    if i >= len(tokens):
-        return False
-
-    # Removed (task:3629ecbf): a `git_local.sh` command-word branch. The tool was
-    # deleted 2026-10-29 (claude_for_mac_local 68eb9d5); commits now go through
-    # `mac git commit`, which enforces task:<id> itself. Detection stays on the
-    # command word, never a substring, so `echo "git"` is still not a commit.
-    command_word = tokens[i].rsplit("/", 1)[-1].lower()
-    if command_word != "git":
-        return False
-
-    # First non-flag argument is the subcommand.
-    j = i + 1
-    while j < len(tokens):
-        token = tokens[j]
-        if token in _GIT_VALUE_FLAGS:
-            j += 2
-        elif token.startswith("-"):
-            j += 1
-        else:
-            return token.lower() == "commit"
-    return False
-
-
-def _is_git_commit(command: str) -> bool:
-    """True when any segment of `command` invokes a commit."""
-    return any(_segment_is_git_commit(seg) for seg in _SEGMENT_SPLIT_RE.split(command))
 # `git commit -F <path>` / `--file <path>` — the form task-framework's own
 # /commit skill recommends for multi-paragraph messages, since heredocs and
 # -m chains mangle them. The task id then lives in the file, not the command.
@@ -179,18 +129,6 @@ _AMEND_RE = _re.compile(r'(?:^|\s)--amend(?:\s|$)')
 
 #: `git -C <dir>` — names the repository when it is not the process cwd.
 _DASH_C_RE = _re.compile(r'(?:^|\s)-C(?:=|\s+)("[^"]*"|\'[^\']*\'|\S+)')
-
-
-def _expand_path(raw: str) -> str:
-    """Expand ~ and environment variables in a path the gate was handed.
-
-    The gate inspects the command string BEFORE the shell runs it, so a path
-    written as $VAR/msg.txt arrives literally. Expanding here recovers the file
-    the command would actually have opened. Anything still unexpanded (a shell
-    variable this process does not have, or a $(...) substitution) is left as
-    it is and will fail to open — reported, not silently skipped.
-    """
-    return os.path.expanduser(os.path.expandvars(raw))
 
 
 def _repo_dir_from_command(command: str) -> str | None:
@@ -229,7 +167,7 @@ class GitCommitGate(Gate):
 
     def verify(self, ctx: GateContext) -> tuple[bool, str]:
         command: str = ctx.tool_input.get("command", "")
-        if not _is_git_commit(command):
+        if not any(call.subcommand == "commit" for call in git_calls(command)):
             _log.debug("[Bash] non-commit bash — allow")
             return False, ""
         if _TASK_ID_RE.search(command):

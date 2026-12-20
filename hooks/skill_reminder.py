@@ -15,7 +15,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from hooks.core.mac_command import parse_bash
-from hooks.gates import _GIT_VALUE_FLAGS
+from hooks.core.shell_command import drop_heredoc_bodies, git_calls
 from langchain_learning.nodes._skill_memories import TAG_PREFIX, skill_tag
 from src.logger import get_logger
 
@@ -31,13 +31,7 @@ _MAC_SKILL = {
     "mac memory add_batch": "add-memory",
 }
 _VAULT_WRITE = re.compile(r"mac vault (write|append)\b")
-# A whole heredoc: `<<EOF`, the rest of that line, the body, the closing line.
-_HEREDOC = re.compile(
-    r"(?<!<)<<-?[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)(?![\w.-])\1([^\n]*)\n(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", re.S)
 _NO_EFFECT_FLAGS = {"--help", "-h", "--dry-run"}
-# Words that run the command after them.
-_WRAPPERS = {"sudo", "nohup", "time", "env", "nice", "exec", "command",
-             "if", "then", "else", "do", "while", "until", "!", "{"}
 
 _NOTES = {
     "commit": "`git add`/`git commit` is running and /commit is not loaded in this session.",
@@ -86,30 +80,18 @@ def note_prompt(session_id: str, prompt: str, cwd: str = "") -> None:
         note_loaded(session_id, words[0], cwd)
 
 
-def _git_subcommand(words: list[str]) -> str:
-    """`add`, `commit`, ... for one simple command running git, else ""."""
-    i = 0
-    while i < len(words) and (words[i] in _WRAPPERS or re.match(r"[A-Za-z_]\w*=", words[i])):
-        i += 1
-    if i >= len(words) or words[i].rsplit("/", 1)[-1] != "git":
-        return ""
-    i += 1
-    while i < len(words) and words[i].startswith("-"):
-        i += 2 if words[i] in _GIT_VALUE_FLAGS else 1
-    if i >= len(words) or _NO_EFFECT_FLAGS.intersection(words[i + 1:]):
-        return ""
-    return words[i]
-
-
-def _wanted(command: str, shell_commands) -> list[str]:
+def _wanted(command: str) -> list[str]:
     """The skills whose action this command line performs, in a stable order."""
     # Bodies go first: inside "$(cat <<'EOF' ...)" an odd quote in the text
     # otherwise unbalances the line and hides the command from both splitters.
     if "git" not in command and "mac" not in command:
         return []
-    command = _HEREDOC.sub(r"\3", command)
+    command = drop_heredoc_bodies(command)
     wanted = set()
-    if "git" in command and any(_git_subcommand(w) in ("add", "commit") for w in shell_commands(command)):
+    # Git's own rules are in git_calls (task:894b0c66). A --help, -h or --dry-run
+    # run does nothing, so it earns no note.
+    if any(call.subcommand in ("add", "commit") and not _NO_EFFECT_FLAGS.intersection(call.args)
+           for call in git_calls(command)):
         wanted.add("commit")
     for call in parse_bash(command):
         if call.id in _MAC_SKILL and not _NO_EFFECT_FLAGS.intersection(call.args):
@@ -117,17 +99,14 @@ def _wanted(command: str, shell_commands) -> list[str]:
     return [s for s in _NOTES if s in wanted]
 
 
-def reminder(session_id: str, command: str, shell_commands) -> str:
-    """The note this Bash command earns, or "". Marks it shown. Never raises.
-
-    `shell_commands` is the dispatcher's quote- and heredoc-aware splitter.
-    """
+def reminder(session_id: str, command: str) -> str:
+    """The note this Bash command earns, or "". Marks it shown. Never raises."""
     try:
         if not session_id:
             return ""
         loaded = _LOADED.get(session_id, {})
         shown = _SHOWN.get(session_id, set())
-        due = [s for s in _wanted(command, shell_commands)
+        due = [s for s in _wanted(command)
                if s not in loaded and s not in shown
                and not (s == "vault-save" and any(loaded.values()))]
         if not due:

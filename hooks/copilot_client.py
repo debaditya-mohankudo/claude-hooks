@@ -58,7 +58,9 @@ def _build_tool_payload(args: argparse.Namespace, event: str) -> dict[str, Any]:
         "session_id": args.session_id or "copilot",
         "tool_name": args.tool_name or "",
         "cwd": args.cwd or os.getcwd(),
-        "tool_args": args.tool_args,
+        # The server reads tool_input (task:894b0c66). Sending the key under another
+        # name left the gate seeing an empty command, so it allowed every call.
+        "tool_input": args.tool_args,
         "hookEventName": event,
     }
 

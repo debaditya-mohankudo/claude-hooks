@@ -17,8 +17,7 @@ from __future__ import annotations
 import os
 import subprocess
 
-from hooks.dispatcher import _shell_commands
-from hooks.gates import _COMMAND_WRAPPERS, _ENV_ASSIGN_RE, _GIT_VALUE_FLAGS, _expand_path
+from hooks.core.shell_command import git_calls
 from src.logger import get_logger
 
 log = get_logger(__name__)
@@ -28,41 +27,16 @@ _DEFAULT_BACKFILL = "~/workspace/task-framework/.venv/bin/taskfw-backfill"
 _TIMEOUT_S = 5
 
 
-def _expand(path: str, cwd: str) -> str:
-    return os.path.normpath(os.path.join(cwd, _expand_path(path)))
-
-
 def commit_dirs(command: str, cwd: str) -> list[str]:
     """Directories in which `command` runs `git commit`, in order, de-duplicated.
 
-    Detection is on the command word, so `echo "git commit"` is not a commit.
+    Detection and `cd`/`git -C` tracking are in hooks/core/shell_command.py
+    (task:894b0c66), so `echo "git commit"` is not a commit here either.
     """
-    here, found = cwd, []
-    for words in _shell_commands(command):
-        i = 0
-        while i < len(words) and (_ENV_ASSIGN_RE.match(words[i]) or words[i] in _COMMAND_WRAPPERS):
-            i += 1
-        if i >= len(words):
-            continue
-        word = words[i].rsplit("/", 1)[-1]
-        if word == "cd" and i + 1 < len(words):
-            here = _expand(words[i + 1], here)
-            continue
-        if word != "git":
-            continue
-        repo, j = here, i + 1
-        while j < len(words):
-            tok = words[j]
-            if tok in _GIT_VALUE_FLAGS:
-                if tok == "-C" and j + 1 < len(words):
-                    repo = _expand(words[j + 1], repo)
-                j += 2
-            elif tok.startswith("-"):
-                j += 1
-            else:
-                if tok == "commit" and repo not in found:
-                    found.append(repo)
-                break
+    found: list[str] = []
+    for call in git_calls(command, cwd):
+        if call.subcommand == "commit" and call.repo is not None and call.repo not in found:
+            found.append(call.repo)
     return found
 
 

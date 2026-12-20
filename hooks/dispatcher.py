@@ -514,82 +514,13 @@ def _bash_result(tool_response: dict) -> dict:
 
 # tmux nudge — removed at the user's request, 2026-11-26 ("not needed"): the
 # once-per-session PreToolUse reminder, _maybe_tmux_nudge and _is_long_running.
-# Do not re-add it. _shell_commands stays: the skill reminder uses it.
+# Do not re-add it.
 
 
-def _shell_commands(command: str) -> list[list[str]]:
-    """Split a shell command line into simple commands, each a list of words.
-
-    A quoted string stays one word; comments, heredoc bodies and redirect targets
-    are dropped. Not a shell parser: it only has to find the program names.
-    """
-    commands: list[list[str]] = []
-    words: list[str] = []
-    heredocs: list[str] = []
-    word, drop_next, i, n = None, False, 0, len(command)
-
-    def end_word():
-        nonlocal word, drop_next
-        if word is not None:
-            if not drop_next:
-                words.append(word)
-            word, drop_next = None, False
-
-    def end_command():
-        nonlocal words, drop_next
-        end_word()
-        if words:
-            commands.append(words)
-        words, drop_next = [], False
-
-    while i < n:
-        c = command[i]
-        if c == "\\":
-            if command[i + 1:i + 2] != "\n":
-                word = (word or "") + command[i + 1:i + 2]
-            i += 2
-        elif c in "'\"":
-            j = i + 1
-            while j < n and command[j] != c:
-                j += 2 if c == '"' and command[j] == "\\" else 1
-            word = (word or "") + command[i + 1:j]
-            i = j + 1
-        elif c == "#" and word is None:
-            j = command.find("\n", i)
-            i = n if j < 0 else j
-        elif command.startswith("<<", i) and not command.startswith("<<<", i):
-            end_word()
-            m = re.compile(r"<<-?[ \t]*\\?(['\"]?)((?!\d)[\w.-]+)\1").match(command, i)
-            if m:
-                heredocs.append(m.group(2))
-            i = m.end() if m else i + 2
-        elif c in "<>" or command.startswith("&>", i):
-            if word is not None and word.isdigit():
-                word = None  # the fd of "2>"
-            end_word()
-            while i < n and command[i] in "<>&":
-                i += 1
-            drop_next = True
-        elif c == "\n":
-            end_command()
-            i += 1
-            while heredocs and i < n:
-                j = command.find("\n", i)
-                j = n if j < 0 else j
-                if command[i:j].strip() == heredocs[0]:
-                    heredocs.pop(0)
-                i = j + 1
-        elif c in ";&|()`":
-            end_command()
-            i += 1
-        elif c in " \t\r":
-            end_word()
-            i += 1
-        else:
-            word = (word or "") + c
-            i += 1
-    end_command()
-    return commands
+# Removed (task:894b0c66): _shell_commands, the quote- and heredoc-aware splitter
+# the commit linker and skill reminder used. It moved to hooks/core/shell_command.py
+# as shell_commands, gained $'...' strings, and the gate now shares it too.
+# Do not re-add a second splitter here; read Bash lines through shell_command.
 
 
 def _gate_check(tool_name: str, tool_input: dict, session_id: str) -> tuple[bool, str]:
@@ -700,7 +631,7 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
     # Advisory note only, after the gate so a denied call does not use it up.
     if short_name == "Bash":
         from hooks import skill_reminder
-        note = skill_reminder.reminder(session_id, tool_input.get("command") or "", _shell_commands)
+        note = skill_reminder.reminder(session_id, tool_input.get("command") or "")
         if note:
             log.info("PreTU allow+nudge: session=%s tool=%s", session_id[:8], short_name)
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}
