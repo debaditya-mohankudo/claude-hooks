@@ -989,6 +989,36 @@
         "live-session-audit"
       ]
     },
+    "shell-command-reader": {
+      "confidence": 0.9,
+      "contracts": [
+        "git_calls(command, cwd) returns a GitCall per simple command whose program word is git and that has a subcommand; subcommand is lower-cased, args are the words after it",
+        "GitCall.repo follows a preceding cd and git -C, resolved against cwd; it is None when no cwd is given and the command names no directory",
+        "Rules about which flags make a call harmless (--help, -h, --dry-run) belong to the caller: the skill reminder ignores such calls, the gate does not"
+      ],
+      "created_at": "2026-12-20T15:02:08.114534+00:00",
+      "description": "The one reader of Bash command lines for git calls (task:894b0c66). The commit gate, commit linker, skill reminder and session timeline all call git_calls, so they cannot disagree about what counts as a commit. shell_commands splits a line into simple commands; git_calls yields subcommand, args and repo directory for each one that runs git. mac calls are read by hooks/core/mac_command.parse_bash instead, which has its own splitter.",
+      "evidence": [
+        "hooks/core/shell_command.py:shell_commands",
+        "hooks/core/shell_command.py:git_calls",
+        "hooks/core/shell_command.py:GitCall",
+        "tests/test_shell_command.py"
+      ],
+      "invariants": [
+        "Never raises: an unbalanced quote runs to the end of the line. The gate depends on this, since an exception there would affect every Bash call",
+        "Quoted text, comments, heredoc bodies and redirect targets are never read as a program",
+        "Known limits, pinned in tests: a commit in a double-quoted $(...), in a heredoc fed to bash, behind a wrapper with its own flags (nice -n 10, sudo -u bob) or in bash -c is not seen",
+        "In $'...' strings only the escaped quote and backslash are unescaped, so args are not always the exact value bash would pass"
+      ],
+      "last_validated": "2026-12-20T15:02:08.114545+00:00",
+      "module": "hooks/core/shell_command.py",
+      "name": "shell-command-reader",
+      "related": [
+        "gates-commit-traceability",
+        "server-memory-tool-recording",
+        "skill-reminder"
+      ]
+    },
     "skill-reminder": {
       "confidence": 0.8,
       "contracts": [
@@ -1197,6 +1227,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-20T15:01:01.108757+00:00"
+    "updated_at": "2026-12-20T15:02:08.114579+00:00"
   }
 }
