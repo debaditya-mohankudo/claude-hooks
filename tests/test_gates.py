@@ -38,7 +38,7 @@ def test_gate_context_has_no_session_history():
     the state behind them leaked memory. Re-adding one should be a deliberate
     choice with a reader, so this pins the slim shape."""
     import dataclasses
-    assert [f.name for f in dataclasses.fields(GateContext)] == ["tool_name", "tool_input", "prompt_id"]
+    assert [f.name for f in dataclasses.fields(GateContext)] == ["tool_name", "tool_input", "prompt_id", "cwd"]
     for helper in ("prev_tools", "called_this_session", "called_recently", "prompt_texts"):
         assert not hasattr(GateContext, helper)
 
@@ -568,3 +568,83 @@ def test_unreadable_dash_f_path_is_named_without_the_separator():
 def test_dash_f_without_a_path_denies_without_raising(args):
     deny, _ = GitCommitGate().verify(_git_ctx(f"{_G} {_C} {args}"))
     assert deny
+
+
+# ---------------------------------------------------------------------------
+# GitCommitGate — which HEAD an --amend is judged by (task:4aaf74bd)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def repos(tmp_path_factory):
+    """Repos `good` (HEAD has a task id) and `bad` (it has none), side by side."""
+    import subprocess
+    root = tmp_path_factory.mktemp("repos")
+    for name, message in (("good", "subject\n\ntask:abcdef12"), ("bad", "no reference")):
+        for args in (["init", "-q", name],
+                     ["-C", name, "-c", "user.email=t@example.com", "-c", "user.name=t",
+                      "commit", "-q", "--allow-empty", "-m", message]):
+            subprocess.run(["git", *args], cwd=root, capture_output=True, check=True)
+    return root
+
+
+def _amend_verdict(command: str, root, cwd: str = "") -> tuple[bool, str]:
+    command = command.format(g=_G, c=_C, r=root)
+    return GitCommitGate().verify(GateContext("Bash", {"command": command}, cwd=cwd))
+
+
+@pytest.mark.parametrize("command, cwd", [
+    ("cd {r}/%s && {g} {c} --amend --no-edit", ""),
+    ("cd {r}/%s && {g} {c} --amend --no-edit", "good"),   # cd wins over the session directory
+    ("cd %s; {g} {c} --amend --no-edit; ls", "."),
+    ("{g} -C {r}/%s {c} --amend --no-edit", "good"),
+    ("{g} -C '{r}/%s' {c} --amend", ""),
+    ("{g} {c} --amend --no-edit", "%s"),
+    ("{g} {c} -a --amend --author 'A <a@b.c>'; ls", "%s"),
+])
+def test_amend_is_judged_by_the_amended_repos_own_head(repos, command, cwd):
+    for repo, denied in (("bad", True), ("good", False)):
+        where = str(repos / cwd.replace("%s", repo)) if cwd else ""
+        deny, reason = _amend_verdict(command.replace("%s", repo), repos, where)
+        assert deny is denied, (repo, reason)
+        assert "could not read" not in reason
+
+
+@pytest.mark.parametrize("command", [
+    "{g} {c} -m 'about --amend here'",
+    "{g} {c} -m --amend",
+    "{g} {c} --message --amend",
+    "{g} {c} -m x -- --amend",
+    "{g} {c} -m x; foo --amend",
+    "{g} {c} --amend -m 'new message'",       # replaces HEAD's message, id and all
+    "{g} {c} --amend --message='new message'",
+    "{g} {c} --amend -F /dev/null",
+])
+def test_head_is_not_consulted_unless_the_commit_keeps_its_message(repos, command):
+    deny, _ = _amend_verdict(command, repos, str(repos / "good"))
+    assert deny
+
+
+@pytest.mark.parametrize("command", [
+    "{g} {c} --amend --no-edit",                          # no session directory
+    "cd somewhere && {g} {c} --amend --no-edit",          # relative to nothing known
+    "cd $NOT_SET_ANYWHERE && {g} {c} --amend --no-edit",
+    "{g} -C /no/such/repo {c} --amend --no-edit",
+])
+def test_amend_in_an_unknown_repo_is_denied_and_says_how_to_name_it(repos, command):
+    """Never the server's own HEAD: it always has an id, so it would allow everything."""
+    deny, reason = _amend_verdict(command, repos)
+    assert deny
+    assert "could not read the HEAD message" in reason
+
+
+def test_relative_dash_f_path_is_opened_from_the_session_directory(msg_dir):
+    ctx = GateContext("Bash", {"command": f"{_G} {_C} -F ok.txt"}, cwd=str(msg_dir))
+    deny, reason = GitCommitGate().verify(ctx)
+    assert not deny, reason
+
+
+def test_dispatcher_hands_the_gate_the_calls_directory(repos):
+    from hooks import dispatcher
+    command = {"command": f"{_G} {_C} --amend --no-edit"}
+    for repo, denied in (("bad", True), ("good", False)):
+        assert dispatcher._gate_check("Bash", command, "test-amend", str(repos / repo))[0] is denied

@@ -55,7 +55,7 @@
     },
     "GateContext": {
       "bounded_context": "Gates/Enforcement",
-      "definition": "The dataclass a PreToolUse call is packaged into before a Gate evaluates it: tool name, tool input and prompt id -- no session history, which was removed with its leak (task:84dbcf14). What a Gate actually sees -- it never reads SessionStore directly.",
+      "definition": "The dataclass a PreToolUse call is packaged into before a Gate evaluates it: tool name, tool input, prompt id and the directory the call runs in -- no session history, which was removed with its leak (task:84dbcf14). What a Gate actually sees -- it never reads SessionStore directly.",
       "evidence": "hooks/gates.py:GateContext"
     },
     "Gate": {
@@ -175,7 +175,7 @@
     },
     "GateCheck": {
       "bounded_context": "Gates/Enforcement",
-      "definition": "The dispatcher step PreToolUse runs for a gated tool: builds a GateContext from the call and the turn's prompt id, runs the registered Gate, and returns allow or deny with a reason. Any internal error fails open -- a gate that cannot evaluate must never block the call it was supposed to check.",
+      "definition": "The dispatcher step PreToolUse runs for a gated tool: builds a GateContext from the call, its working directory and the turn's prompt id, runs the registered Gate, and returns allow or deny with a reason. Any internal error fails open -- a gate that cannot evaluate must never block the call it was supposed to check.",
       "evidence": "hooks/dispatcher.py:_gate_check"
     }
   },

@@ -523,7 +523,7 @@ def _bash_result(tool_response: dict) -> dict:
 # Do not re-add a second splitter here; read Bash lines through shell_command.
 
 
-def _gate_check(tool_name: str, tool_input: dict, session_id: str) -> tuple[bool, str]:
+def _gate_check(tool_name: str, tool_input: dict, session_id: str, cwd: str = "") -> tuple[bool, str]:
     """Run the gate registered for tool_name, if any. Returns (denied, reason).
 
     The prompt_id is the log tag the gate prints; a first-turn tool call that
@@ -539,7 +539,8 @@ def _gate_check(tool_name: str, tool_input: dict, session_id: str) -> tuple[bool
         prompt_id = "fb-" + hashlib.sha256(f"{session_id or 'anon'}-{time.time()}".encode()).hexdigest()[:12]
         log.info("PreTU gate session=%s generated fallback prompt_id=%s (no UPS yet)",
                  session_id[:8] or "?", prompt_id)
-    deny, reason = check(tool_name, GateContext(tool_name=tool_name, tool_input=tool_input, prompt_id=prompt_id))
+    deny, reason = check(tool_name, GateContext(
+        tool_name=tool_name, tool_input=tool_input, prompt_id=prompt_id, cwd=cwd))
     log.info("PreTU gate: tool=%s prompt_id=%s %s", tool_name, prompt_id[:8], "DENY" if deny else "ALLOW")
     return deny, reason
 
@@ -605,7 +606,7 @@ def _handle_pre_tool_use(hook_input: dict) -> dict | None:
     from hooks.gates import GATES
     gate_name = type(GATES[short_name]).__name__ if short_name in GATES else ""
     try:
-        denied, reason = _gate_check(short_name, tool_input, session_id)
+        denied, reason = _gate_check(short_name, tool_input, session_id, hook_input.get("cwd") or "")
     except Exception:
         if gate_name:
             tool_audit.mark_decision(audit_id, gate_name, "error")

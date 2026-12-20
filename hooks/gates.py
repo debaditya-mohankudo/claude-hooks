@@ -39,11 +39,13 @@ class GateContext:
     gates that now live with their tools in other repos; the two gates left
     read only tool_input, and keeping the history fed an O(n²) per-session
     memory leak. A gate that needs history should add the one bounded field
-    it reads.
+    it reads. cwd is one such field (task:4aaf74bd): the directory the call runs
+    in, which the commit gate needs to find the repository. "" when unknown.
     """
     tool_name: str
     tool_input: dict
     prompt_id: str = ""
+    cwd: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -125,62 +127,73 @@ _TASK_ID_RE = _re.compile(r'task:[a-f0-9]{6,}')
 _SHORT_WITH_VALUE = "mFCct"
 #: ...and those whose optional value can only be the rest of the word.
 _SHORT_WITH_ATTACHED_VALUE = "uS"
+#: Long options whose value is the next word when not given as --name=value.
+_LONG_WITH_VALUE = frozenset({
+    "--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author",
+    "--date", "--cleanup", "--fixup", "--squash", "--trailer", "--pathspec-from-file"})
+
+_FILE_OPTIONS = frozenset({"-F", "--file"})
+_MESSAGE_OPTIONS = _FILE_OPTIONS | {"-m", "--message"}
 
 
-def _message_files(call: GitCall) -> list[str]:
-    """The -F/--file paths of one `git commit`, as written but without quotes."""
-    files: list[str] = []
+def _commit_options(call: GitCall) -> list[tuple[str, str]]:
+    """The (name, value) options of one `git commit`, in order; pathspecs are left out.
+
+    A value is as written but without quotes, and "" when there is none.
+    """
+    options: list[tuple[str, str]] = []
     args = iter(call.args)
     for arg in args:
         if arg == "--":
             break
-        if arg == "--file":
-            files.append(next(args, ""))
-        elif arg.startswith("--file="):
-            files.append(arg.removeprefix("--file="))
-        elif arg.startswith("-") and not arg.startswith("--"):
+        if arg.startswith("--"):
+            name, has_value, value = arg.partition("=")
+            if not has_value and name in _LONG_WITH_VALUE:
+                value = next(args, "")
+            options.append((name, value))
+        elif arg.startswith("-"):
             for i, flag in enumerate(arg[1:], start=2):
                 if flag in _SHORT_WITH_VALUE:
-                    value = arg[i:] or next(args, "")
-                    if flag == "F":
-                        files.append(value)
+                    options.append((f"-{flag}", arg[i:] or next(args, "")))
                     break
+                options.append((f"-{flag}", ""))
                 if flag in _SHORT_WITH_ATTACHED_VALUE:
                     break
-    return [f for f in files if f]
+    return options
 
 
-def _strip_quotes(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        return value[1:-1]
-    return value
+def _message_files(call: GitCall) -> list[str]:
+    """The -F/--file paths of one `git commit`."""
+    return [value for name, value in _commit_options(call) if name in _FILE_OPTIONS and value]
 
 
-#: `git commit --amend` — reuses HEAD's message unless a new one is supplied.
-_AMEND_RE = _re.compile(r'(?:^|\s)--amend(?:\s|$)')
+def _keeps_head_message(call: GitCall) -> bool:
+    """True for an --amend that brings no -m or -F message of its own."""
+    names = {name for name, _ in _commit_options(call)}
+    return "--amend" in names and not names & _MESSAGE_OPTIONS
 
-#: `git -C <dir>` — names the repository when it is not the process cwd.
-_DASH_C_RE = _re.compile(r'(?:^|\s)-C(?:=|\s+)("[^"]*"|\'[^\']*\'|\S+)')
 
-
-def _repo_dir_from_command(command: str) -> str | None:
-    """The `git -C <dir>` target, if the command names one."""
-    match = _DASH_C_RE.search(command)
-    return _expand_path(_strip_quotes(match.group(1))) if match else None
+# Removed (task:4aaf74bd): _AMEND_RE, _DASH_C_RE, _repo_dir_from_command and
+# _strip_quotes, regexes over the raw command. They took --amend inside a message
+# for the option and saw only `git -C <dir>`, so for `cd <dir> &&` or a plain
+# amend the gate read HEAD of this server's own repo, which always has an id.
+# The repository is GitCall.repo; never fall back to the server's directory.
 
 
 def _head_commit_message(repo_dir: str | None) -> str:
     """HEAD's full commit message, or '' if it cannot be read.
 
+    A missing or relative repo_dir is unreadable: git would resolve it against
+    the hook server's directory and answer for the wrong repository.
+
     Fails open by design: this only ever ADDS a reason to allow. A repo with no
     commits, a bad path, or a missing git binary all return '' and leave the
     deny decision exactly where it was.
     """
+    if not repo_dir or not os.path.isabs(repo_dir):
+        return ""
     try:
-        args = ["git"]
-        if repo_dir:
-            args += ["-C", repo_dir]
-        args += ["log", "-1", "--format=%B"]
+        args = ["git", "-C", repo_dir, "log", "-1", "--format=%B"]
         result = _subprocess.run(args, capture_output=True, timeout=5, check=False)
         return result.stdout.decode(errors="replace") if result.returncode == 0 else ""
     except Exception:
@@ -191,15 +204,16 @@ class GitCommitGate(Gate):
     """Gate for Bash tool calls that contain a git commit.
 
     Passes through all non-commit bash calls immediately. For commit calls,
-    denies if no task:<id> pattern is found in the command string OR in a
-    file the command passes via `-F`/`--file`. This enforces traceability —
+    denies if no task:<id> pattern is found in the command string, in a file
+    the command passes via `-F`/`--file`, or in the HEAD message an `--amend`
+    keeps. This enforces traceability —
     every commit must reference an active task.
     """
     tool_name = "Bash"
 
     def verify(self, ctx: GateContext) -> tuple[bool, str]:
         command: str = ctx.tool_input.get("command", "")
-        commits = [call for call in git_calls(command) if call.subcommand == "commit"]
+        commits = [call for call in git_calls(command, ctx.cwd or None) if call.subcommand == "commit"]
         if not commits:
             _log.debug("[Bash] non-commit bash — allow")
             return False, ""
@@ -228,11 +242,13 @@ class GitCommitGate(Gate):
         # --amend reuses the message already on HEAD when no new one is given,
         # so the id can be real and simply not present anywhere the gate can
         # see. Ask git for it rather than denying a compliant amend.
-        if _AMEND_RE.search(command):
-            existing = _head_commit_message(_repo_dir_from_command(command))
-            if existing and _TASK_ID_RE.search(existing):
+        head_unread = False
+        for call in filter(_keeps_head_message, commits):
+            existing = _head_commit_message(call.repo)
+            if _TASK_ID_RE.search(existing):
                 _log.info("[Bash] git commit --amend reusing HEAD message with task:<id> — allow")
                 return False, ""
+            head_unread = head_unread or not existing
 
         reason = (
             "Blocked: git commit is missing a task:<id> reference. "
@@ -248,6 +264,12 @@ class GitCommitGate(Gate):
                 + ". The gate sees the command before the shell expands it, so"
                 " pass -F a literal path rather than one built from a shell"
                 " variable or command substitution."
+            )
+        if head_unread:
+            reason += (
+                " NOTE: could not read the HEAD message that --amend keeps."
+                " Name the repository with a literal path:"
+                " git -C <absolute path> commit --amend."
             )
         return True, reason
 
