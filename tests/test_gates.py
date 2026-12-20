@@ -499,3 +499,72 @@ def test_detection_ignores_commit_text_in_a_heredoc_body():
     """The gate used to deny this: a script whose heredoc body mentions a commit."""
     deny, _ = GitCommitGate().verify(_git_ctx(f"cat <<'EOF' > notes.txt\n{_G} {_C} -m x\nEOF"))
     assert not deny
+
+
+# ---------------------------------------------------------------------------
+# GitCommitGate — -F path read from the parsed words (task:d56ab5db)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def msg_dir(tmp_path):
+    """A directory with a message file that has a task id and one that has none."""
+    (tmp_path / "ok.txt").write_text("subject\n\ntask:abcdef12\n")
+    (tmp_path / "my ok.txt").write_text("subject\n\ntask:abcdef12\n")
+    (tmp_path / "none.txt").write_text("subject\n")
+    return tmp_path
+
+
+@pytest.mark.parametrize("tail", [
+    "; git status", ";git status", "&& ls", "&&ls", "|| ls", "||ls", "| cat", "|cat",
+    "&", "\ngit status", ">/dev/null", " 2>&1 | tail -3",
+])
+def test_dash_f_path_ends_at_a_shell_operator(msg_dir, tail):
+    deny, reason = GitCommitGate().verify(_git_ctx(f"{_G} {_C} -q -F {msg_dir}/ok.txt{tail}"))
+    assert not deny, reason
+
+
+@pytest.mark.parametrize("template", [
+    "({g} {c} -F {d}/ok.txt)",
+    "{{ {g} add -u && {g} {c} -F {d}/ok.txt; }}; ls",
+    "{g} {c} -qF {d}/ok.txt; ls",
+    "{g} {c} -F{d}/ok.txt",
+    "{g} {c} --file={d}/ok.txt; ls",
+    "{g} {c} --file '{d}/my ok.txt'; ls",
+    '{g} {c} -F "{d}/my ok.txt"; ls',
+    "cd {d} && {g} {c} -F ok.txt; ls",
+    "{g} -C {d} {c} -F ok.txt; ls",
+])
+def test_dash_f_spellings_are_read(msg_dir, template):
+    command = template.format(g=_G, c=_C, d=msg_dir)
+    deny, reason = GitCommitGate().verify(_git_ctx(command))
+    assert not deny, reason
+
+
+@pytest.mark.parametrize("template", [
+    "grep -F {d}/ok.txt log; {g} {c} -m x",      # another program's -F
+    "{g} {c} -m -F {d}/ok.txt",                  # -F is the -m message
+    "{g} {c} -m x -- -F {d}/ok.txt",             # pathspecs after --
+    "{g} {c} -mF {d}/ok.txt",                    # the message is "F"
+])
+def test_a_dash_f_that_is_not_the_commits_own_is_not_read(msg_dir, template):
+    deny, reason = GitCommitGate().verify(_git_ctx(template.format(g=_G, c=_C, d=msg_dir)))
+    assert deny
+    assert "could not read" not in reason
+
+
+def test_dash_f_before_a_separator_still_denies_without_a_task_id(msg_dir):
+    deny, reason = GitCommitGate().verify(_git_ctx(f"{_G} {_C} -F {msg_dir}/none.txt; ls"))
+    assert deny
+    assert "could not read" not in reason
+
+
+def test_unreadable_dash_f_path_is_named_without_the_separator():
+    deny, reason = GitCommitGate().verify(_git_ctx(f"{_G} {_C} -F /no/such/msg.txt; ls"))
+    assert deny
+    assert "/no/such/msg.txt (" in reason
+
+
+@pytest.mark.parametrize("args", ["-F", "--file", "--file=", "-q -F; ls", "-F ''"])
+def test_dash_f_without_a_path_denies_without_raising(args):
+    deny, _ = GitCommitGate().verify(_git_ctx(f"{_G} {_C} {args}"))
+    assert deny

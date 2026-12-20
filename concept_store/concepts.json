@@ -345,17 +345,19 @@
         "Returns (False, '') for all non-commit Bash calls, including calls that merely contain the words git and commit in unrelated segments",
         "Returns (False, '') when task:<id> is found in the command string OR inside a file passed via -F/--file",
         "A missing or unreadable -F file is treated as no match (deny), not a crash",
-        "Detection catches git commit, git -C path commit, git --no-pager commit, commits behind wrappers (sudo, env, time, nohup, nice, exec, command) or the shell keywords if, then, else, do, while, until, !, {, leading VAR=value assignments, a backslash-newline between git and commit, and commits after a leading cd ... &&"
+        "Detection catches git commit, git -C path commit, git --no-pager commit, commits behind wrappers (sudo, env, time, nohup, nice, exec, command) or the shell keywords if, then, else, do, while, until, !, {, leading VAR=value assignments, a backslash-newline between git and commit, and commits after a leading cd ... &&",
+        "The -F path is read from the commit's own arguments: a separator right after it is not part of it, combined and attached short forms (-qF path, -Fpath) are read, and a -F that is another program's, an -m value or after -- is not",
+        "A relative -F path is opened from the directory a preceding cd or git -C names; with neither, from the hook server's own directory, because GateContext carries no session cwd"
       ],
       "created_at": "2026-06-29T09:47:25.285858+00:00",
-      "description": "GitCommitGate enforces that every version-control commit (via Bash or the MCP tool) includes a task:<id> reference for traceability. Commit DETECTION reads each simple command through hooks/core/shell_command.git_calls (task:894b0c66; before that a per-segment _is_git_commit, task:e247268e): a simple command counts only if its program word is git, after skipping wrappers (sudo, nice, if, then, !, {, and others) and leading VAR=value assignments, with global flags skipped before reading the subcommand. Quoted text, $'...' strings and heredoc bodies are never command position. The git_local.sh command word was dropped when the tool was deleted (task:3629ecbf). The task:<id> SEARCH still runs against the whole command string, not per command, because heredoc messages put the id on a different line from the invocation. The reference may instead live in a file named via -F/--file (git commit -F path), the form task-framework's own /commit skill recommends for multi-paragraph messages, since heredocs and -m chains mangle them.",
+      "description": "GitCommitGate enforces that every version-control commit (via Bash or the MCP tool) includes a task:<id> reference for traceability. Commit DETECTION reads each simple command through hooks/core/shell_command.git_calls (task:894b0c66; before that a per-segment _is_git_commit, task:e247268e): a simple command counts only if its program word is git, after skipping wrappers (sudo, nice, if, then, !, {, and others) and leading VAR=value assignments, with global flags skipped before reading the subcommand. Quoted text, $'...' strings and heredoc bodies are never command position. The git_local.sh command word was dropped when the tool was deleted (task:3629ecbf). The task:<id> SEARCH still runs against the whole command string, not per command, because heredoc messages put the id on a different line from the invocation. The reference may instead live in a file named via -F/--file (git commit -F path), the form task-framework's own /commit skill recommends for multi-paragraph messages, since heredocs and -m chains mangle them. That path is read from the commit's parsed words by _message_files (task:d56ab5db), not by a regex over the raw command.",
       "evidence": [
         "hooks/gates.py:GitCommitGate",
-        "hooks/gates.py:_FILE_FLAG_RE",
         "hooks/server_memory.py:record_tool_from_hook",
         "tests/test_gates.py",
         "hooks/core/shell_command.py:git_calls",
-        "tests/test_shell_command.py"
+        "tests/test_shell_command.py",
+        "hooks/gates.py:_message_files"
       ],
       "invariants": [
         "Every commit must reference task:<id> somewhere the gate can see — the command string or a -F/--file target, not necessarily the command string alone",
@@ -366,7 +368,7 @@
         "hooks/server_memory.py record_tool_from_hook shares this reader (git_calls in hooks/core/shell_command.py), so it is the second consumer. Changing detection there changes what lands on the session timeline as a git commit event, not just what the gate blocks.",
         "Known limits, pinned in tests/test_shell_command.py: echo with a double-quoted $(git commit ...) and bash with a heredoc holding a commit are not detected (task:894b0c66, accepted because failing open is the rule here)."
       ],
-      "last_validated": "2026-12-20T15:00:57.945194+00:00",
+      "last_validated": "2026-12-20T15:05:39.735316+00:00",
       "module": "hooks/gates.py",
       "name": "gates-commit-traceability",
       "related": []
@@ -1227,6 +1229,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-20T15:02:08.114579+00:00"
+    "updated_at": "2026-12-20T15:05:39.735383+00:00"
   }
 }

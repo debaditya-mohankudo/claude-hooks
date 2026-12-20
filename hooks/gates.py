@@ -12,6 +12,7 @@ model's claims) counts as fact. Gates enforce this.
 """
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,7 +95,7 @@ class Gate(ABC):
 import re as _re
 import subprocess as _subprocess
 
-from hooks.core.shell_command import expand_path as _expand_path, git_calls
+from hooks.core.shell_command import GitCall, expand_path as _expand_path, git_calls
 
 _TASK_ID_RE = _re.compile(r'task:[a-f0-9]{6,}')
 
@@ -115,7 +116,38 @@ _TASK_ID_RE = _re.compile(r'task:[a-f0-9]{6,}')
 # `git commit -F <path>` / `--file <path>` — the form task-framework's own
 # /commit skill recommends for multi-paragraph messages, since heredocs and
 # -m chains mangle them. The task id then lives in the file, not the command.
-_FILE_FLAG_RE = _re.compile(r'(?:-F|--file)(?:=|\s+)("[^"]*"|\'[^\']*\'|\S+)')
+#
+# Removed (task:d56ab5db): _FILE_FLAG_RE, a regex over the raw command. It read
+# `-F msg.txt; next` as the path "msg.txt;" and never saw `-qF msg.txt`, so both
+# denied valid commits. Read the path from the parsed words instead.
+
+#: `git commit` short options whose value is the rest of the word or the next word.
+_SHORT_WITH_VALUE = "mFCct"
+#: ...and those whose optional value can only be the rest of the word.
+_SHORT_WITH_ATTACHED_VALUE = "uS"
+
+
+def _message_files(call: GitCall) -> list[str]:
+    """The -F/--file paths of one `git commit`, as written but without quotes."""
+    files: list[str] = []
+    args = iter(call.args)
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == "--file":
+            files.append(next(args, ""))
+        elif arg.startswith("--file="):
+            files.append(arg.removeprefix("--file="))
+        elif arg.startswith("-") and not arg.startswith("--"):
+            for i, flag in enumerate(arg[1:], start=2):
+                if flag in _SHORT_WITH_VALUE:
+                    value = arg[i:] or next(args, "")
+                    if flag == "F":
+                        files.append(value)
+                    break
+                if flag in _SHORT_WITH_ATTACHED_VALUE:
+                    break
+    return [f for f in files if f]
 
 
 def _strip_quotes(value: str) -> str:
@@ -167,7 +199,8 @@ class GitCommitGate(Gate):
 
     def verify(self, ctx: GateContext) -> tuple[bool, str]:
         command: str = ctx.tool_input.get("command", "")
-        if not any(call.subcommand == "commit" for call in git_calls(command)):
+        commits = [call for call in git_calls(command) if call.subcommand == "commit"]
+        if not commits:
             _log.debug("[Bash] non-commit bash — allow")
             return False, ""
         if _TASK_ID_RE.search(command):
@@ -180,9 +213,9 @@ class GitCommitGate(Gate):
         # author's mistake (task:ad9cae1c).
         unreadable: list[str] = []
 
-        for match in _FILE_FLAG_RE.finditer(command):
-            raw = _strip_quotes(match.group(1))
-            path = _expand_path(raw)
+        for repo, raw in [(call.repo, raw) for call in commits for raw in _message_files(call)]:
+            # git opens a relative path from the directory `cd` or -C left it in.
+            path = os.path.join(repo or "", _expand_path(raw))
             try:
                 text = Path(path).read_text()
             except OSError as exc:
