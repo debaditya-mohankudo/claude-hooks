@@ -155,7 +155,7 @@
     },
     "EncDB": {
       "bounded_context": "Storage",
-      "definition": "The opener for SQLCipher-encrypted SQLite files such as MEMORY.sqlite: a plain SQLite file (or a new one) opens with stdlib sqlite3, anything else is treated as ciphertext and keyed; a missing or still-git-crypt key fails closed with an EncDBError that says what to fix. A vendored copy of cli-graph's opener.",
+      "definition": "The opener for personal SQLite files that may be SQLCipher-encrypted (MEMORY.sqlite is plain since 2026-12-24): a plain SQLite file (or a new one) opens with stdlib sqlite3, anything else is treated as ciphertext and keyed; a missing or still-git-crypt key fails closed with an EncDBError that says what to fix. A vendored copy of cli-graph's opener.",
       "evidence": "src/encdb.py:open_db"
     },
     "MemoryConnection": {
@@ -364,7 +364,7 @@
       "subject": "MemoryRetriever",
       "predicate": "references",
       "object": "EncDB",
-      "note": "MEMORY.sqlite is SQLCipher-encrypted, so every read of memory rows goes through EncDB rather than sqlite3."
+      "note": "Every read of memory rows goes through EncDB, which opens MEMORY.sqlite whether it is plain (since 2026-12-24) or encrypted."
     },
     {
       "subject": "MemoryRetriever",

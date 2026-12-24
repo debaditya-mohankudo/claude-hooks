@@ -19,7 +19,7 @@ Mirror of `vault-save`: **think first, search the store, then write.** Do not st
 recall never matches, a re-add that silently wipes `related` or the body, an edge to a loosely
 related neighbour, and a stale edge nobody can remove through the CLI.
 
-Memory lives only in `~/.claude/MEMORY.sqlite` (SQLCipher). Use `mac memory` through Bash. Never
+Memory lives only in `~/.claude/MEMORY.sqlite` (plain SQLite). Use `mac memory` through Bash. Never
 write `.md` memory files under `~/.claude/projects/*/memory/` (the global CLAUDE.md overrides the
 harness default). `mac memory --help` lists the verbs: `add`, `add_batch`, `get`, `list`,
 `search`, `stale`, `validate`, `delete`.
@@ -128,7 +128,7 @@ the links added, and anything left out. Do not repeat the body.
 ## Direct edits through `encdb` (rare, ask first)
 
 Only for what the CLI cannot do: removing an edge, or bulk tag/edge edits. `MEMORY.sqlite` is
-encrypted, so plain `sqlite3` fails; open it through the helper after copying a snapshot
+plain SQLite; open it through the helper (it also opens encrypted snapshots) after copying a snapshot
 (`cp ~/.claude/MEMORY.sqlite ~/.claude/MEMORY.sqlite.pre-<what>.$(date +%Y%m%dT%H%M%S)`):
 
 ```bash
