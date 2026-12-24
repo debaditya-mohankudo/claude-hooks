@@ -15,7 +15,8 @@ cli-graph's opener and is not edited in this repo.
 - One connection per path, used under one lock: apsw refuses concurrent use of a
   connection from two threads, and the hook routes run in a threadpool.
 - A plain (unencrypted) file — tests and unmigrated DBs — is opened fresh per call;
-  opening it is cheap and caching it would need check_same_thread=False.
+  opening it is cheap and caching it would need check_same_thread=False. open_db()
+  decides which kind it is; this module never looks at the file's contents.
 - The block commits on success and rolls back on error, so a write never leaves a
   transaction (and its lock) open against `mac memory add` in another process.
 - The cached connection is dropped and reopened when the file's inode changes
@@ -68,25 +69,12 @@ def reset() -> None:
 @contextmanager
 def memory_connection(path: str | Path | None = None, *, row_factory=None) -> Iterator:
     """Yield a read-write connection to MEMORY.sqlite (or `path`), committed on exit."""
-    from src.encdb import is_plain, open_db
+    from src.encdb import open_db
 
     if path is None:
         from langchain_learning.config import config as _cfg
         path = _cfg.memory_db
     p = Path(path).expanduser()
-
-    if is_plain(p):
-        conn = open_db(p)
-        conn.row_factory = row_factory
-        try:
-            yield conn
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-        return
 
     key = str(p.resolve())
     with _lock:
@@ -94,17 +82,32 @@ def memory_connection(path: str | Path | None = None, *, row_factory=None) -> It
         entry = _cached.get(key)
         if entry is None or entry[0] != ino:
             _drop(key)
-            entry = (ino, open_db(p))
-            entry[1].execute(f"PRAGMA cache_size=-{CACHE_KIB}")  # negative = KiB, not pages
-            _cached[key] = entry
-        conn = entry[1]
-        conn.row_factory = row_factory  # type: ignore[attr-defined]
-        try:
-            yield conn
-            conn.commit()  # type: ignore[attr-defined]
-        except BaseException:
-            _drop(key)  # rollback by close; a broken connection is not reused
-            raise
-        finally:
-            if key in _cached:
-                conn.row_factory = None  # type: ignore[attr-defined]
+            conn = open_db(p)
+            if not isinstance(conn, sqlite3.Connection):  # encrypted: worth keeping
+                conn.execute(f"PRAGMA cache_size=-{CACHE_KIB}")  # negative = KiB, not pages
+                _cached[key] = (ino, conn)
+        else:
+            conn = entry[1]
+        if key in _cached:
+            conn.row_factory = row_factory  # type: ignore[attr-defined]
+            try:
+                yield conn
+                conn.commit()  # type: ignore[attr-defined]
+            except BaseException:
+                _drop(key)  # rollback by close; a broken connection is not reused
+                raise
+            finally:
+                if key in _cached:
+                    conn.row_factory = None  # type: ignore[attr-defined]
+            return
+
+    # Plain: used outside the lock, so requests do not wait on each other here.
+    conn.row_factory = row_factory
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

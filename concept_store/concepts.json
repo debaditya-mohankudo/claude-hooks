@@ -244,17 +244,20 @@
       "confidence": 0.8,
       "contracts": [
         "An encrypted open_db sets busy_timeout (BUSY_TIMEOUT_MS) before the key-check read, which is the first statement to meet a lock",
-        "Edit the source in cli-graph mac/encdb.py first, then re-sync this vendored copy"
+        "Edit the source in cli-graph mac/encdb.py first, then re-sync this vendored copy",
+        "Opening MEMORY.sqlite again, directly or through memory_connection(), leaves the locks of connections the server already holds in place (task:675629ed)"
       ],
       "created_at": "2026-11-26T14:59:06.954424+00:00",
       "description": "Vendored opener for SQLCipher personal DBs. MEMORY.sqlite has several writing processes (hooks, mac CLI, taskfw), so every opener must wait on another writer's lock.",
       "evidence": [
-        "src/encdb.py:open_db"
+        "src/encdb.py:open_db",
+        "tests/test_encdb_locks.py"
       ],
       "invariants": [
-        "Do not add a writer to a shared SQLite file through an opener with no busy timeout"
+        "Do not add a writer to a shared SQLite file through an opener with no busy timeout",
+        "The database file is read only through _head(), whose descriptor is never closed; closing one drops the server's locks and lets another process delete the WAL"
       ],
-      "last_validated": "2026-11-26T14:59:06.954454+00:00",
+      "last_validated": "2026-12-24T17:06:23.049344+00:00",
       "module": "src/encdb.py",
       "name": "encdb-waits-before-the-key-check",
       "related": []
@@ -1237,6 +1240,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-24T16:32:42.256865+00:00"
+    "updated_at": "2026-12-24T17:06:23.049429+00:00"
   }
 }

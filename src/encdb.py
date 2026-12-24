@@ -1,4 +1,4 @@
-# VENDORED COPY of ~/workspace/cli-graph/mac/encdb.py (cli-graph commit 618c17b, task:d2330f3a).
+# VENDORED COPY of ~/workspace/cli-graph/mac/encdb.py (cli-graph task:675629ed).
 # Do not edit here. To re-sync: diff against the source first, then re-apply the
 # two local changes marked "VENDOR:" below (KEY_FILE and the key-file docstring line).
 """One opener for personal SQLite files that may be SQLCipher-encrypted.
@@ -27,6 +27,14 @@ derived key of each DB is cached in DERIVED_CACHE_DIR, owner-only, one file per
 (master key, DB salt). The master key is still read first, so a missing or
 locked key file fails closed. A bad or unwritable cache only costs speed. A
 cached derived key opens its DB without the master key: guard it like the key.
+
+Never open() and close() a database file here, and never probe it with a library
+that may not be the one holding it. POSIX locks belong to the process, so closing
+any descriptor drops the locks SQLite holds for every open connection; the WAL can
+then be deleted under them and later writes return ok but never reach disk. The
+stdlib's SQLite and apsw's are separate libraries that cannot see each other's
+locks, so "let sqlite3 try first" has the same fault on ciphertext. _head() reads
+through a descriptor that stays open instead (task:675629ed).
 """
 from __future__ import annotations
 
@@ -34,6 +42,7 @@ import hashlib
 import hmac
 import os
 import sqlite3
+import threading
 from pathlib import Path
 
 # VENDOR: the key lives in the cli-graph repo, not next to this copy. Override with $ENCDB_KEY_FILE.
@@ -47,17 +56,34 @@ KDF_ITERATIONS = 256_000  # SQLCipher 4 defaults: PBKDF2-HMAC-SHA512, 16-byte sa
 SALT_BYTES = 16
 
 _key_cache: dict[Path, str] = {}
+_head_fds: dict[tuple[int, int], int] = {}  # (device, inode) -> descriptor, never closed
+_head_lock = threading.Lock()
 
 
 class EncDBError(RuntimeError):
     """The encrypted DB cannot be opened; the message says why."""
 
 
+def _head(path: Path) -> bytes:
+    """The file's first 16 bytes (the plain header, or the salt), read afresh on every call.
+
+    One descriptor per file is kept for the life of the process, because closing it is what
+    drops the locks. Holding it also keeps the inode from being reused by another file.
+    """
+    with _head_lock:
+        st = os.stat(path)
+        fd = _head_fds.get((st.st_dev, st.st_ino))
+        if fd is None:
+            fd = os.open(path, os.O_RDONLY)
+            st = os.fstat(fd)  # the path may have been replaced since the stat
+            _head_fds.setdefault((st.st_dev, st.st_ino), fd)
+    return os.pread(fd, len(PLAIN_HEADER), 0)
+
+
 def is_plain(path: Path) -> bool:
     """True when the file is absent, empty, or plain SQLite."""
     try:
-        with open(path, "rb") as f:
-            head = f.read(len(PLAIN_HEADER))
+        head = _head(path)
     except FileNotFoundError:
         return True
     return head == b"" or head == PLAIN_HEADER
@@ -270,8 +296,7 @@ def _keyed(apsw, p: Path, flags: int, pragma: str, value: str):
 
 def _open_cached(apsw, p: Path, flags: int, hexkey: str):
     """Open with the derived key, cached or computed here; None means use the normal open."""
-    with open(p, "rb") as f:
-        salt = f.read(SALT_BYTES)
+    salt = _head(p)[:SALT_BYTES]
     if len(salt) < SALT_BYTES:
         return None
     entry = _cache_entry(hexkey, salt)
