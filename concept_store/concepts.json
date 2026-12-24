@@ -711,6 +711,31 @@
       "name": "mcp-server-bootstrap",
       "related": []
     },
+    "memory-connection-plain-fresh-encrypted-cached": {
+      "confidence": 0.8,
+      "contracts": [
+        "The block commits on success and rolls back on error.",
+        "A plain file gets a fresh connection per call, closed on exit; an encrypted one uses a single cached connection per path, reopened when the file's inode changes."
+      ],
+      "created_at": "2026-12-24T17:10:45.733901+00:00",
+      "description": "memory_connection() is the hook server's way to reach MEMORY.sqlite. open_db() decides whether the file is plain or encrypted; this module tells them apart by the returned connection type and never looks at the file's contents.",
+      "evidence": [
+        "langchain_learning/memory_conn.py:memory_connection",
+        "tests/test_memory_conn.py",
+        "tests/test_encdb_locks.py"
+      ],
+      "invariants": [
+        "Every open happens under the module lock. An encrypted connection is also used under it, because apsw refuses concurrent use from two threads; a plain one is used outside it, so requests do not wait on each other.",
+        "Do not add an is_plain() call or any direct read of the file here (task:675629ed)."
+      ],
+      "last_validated": "2026-12-24T17:10:45.733914+00:00",
+      "module": "langchain_learning/memory_conn.py",
+      "name": "memory-connection-plain-fresh-encrypted-cached",
+      "related": [
+        "encdb-waits-before-the-key-check",
+        "prompt-time-memory-retrieval"
+      ]
+    },
     "memory-injectable-filter": {
       "confidence": 0.95,
       "contracts": [
@@ -1240,6 +1265,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-24T17:06:23.049429+00:00"
+    "updated_at": "2026-12-24T17:10:45.733977+00:00"
   }
 }
