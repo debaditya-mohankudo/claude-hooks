@@ -185,6 +185,11 @@ def _handle_user_prompt_submit(hook_input: dict) -> dict | None:
 
     ctx["user_context"] = render_user_context(set(ctx.get("keywords") or []))
     system_prompt = _format_system_prompt(ctx)
+    from langchain_learning.nodes import _skill_memories
+    skill_block = _skill_memories.inject_for_prompt(
+        session_id, prompt, cwd, [m.get("name", "") for m in ctx.get("memories", [])])
+    if skill_block:
+        system_prompt = f"{system_prompt}\n\n{skill_block}".strip()
 
     # Char/token counts of the task-activation context categories (task_history,
     # rag_chunks, related_tasks, related_commits) are gone with the nodes that
@@ -402,7 +407,8 @@ def _handle_post_tool_use(hook_input: dict) -> dict | None:
     from langchain_learning.nodes import _skill_memories
     if tool_name == "Skill":
         return _skill_memories.inject_for_skill(
-            session_id, (tool_input or {}).get("skill", "") if isinstance(tool_input, dict) else "")
+            session_id, (tool_input or {}).get("skill", "") if isinstance(tool_input, dict) else "",
+            hook_input.get("cwd", ""))
     if tool_name == "Bash" and mac_calls and isinstance(tool_input, dict):
         nudge = _skill_memories.tag_nudge(session_id, [c.id for c in mac_calls], tool_input.get("command", ""))
         if nudge:

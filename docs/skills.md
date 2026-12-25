@@ -98,7 +98,9 @@ Run it after editing that skill. It tests the deployed copy in `~/.claude/skills
 ## Skill-tagged memories
 
 Tag a memory `skill-<name>` (e.g. `skill-stock-tracker`) and it is injected, by exact tag match, when the
-Skill tool runs `<name>` (max 3, newest first, superseded ones dropped). A skill that saves memories should say
+Skill tool runs `<name>` or you type `/<name>` (max 3, newest first, superseded ones dropped). Add
+`only-repo:<name>` (e.g. `only-repo:cli-graph`) to limit it to sessions whose cwd is inside a directory of that
+name; pass that tag again on a re-add, which keeps only `skill-*` tags. A skill that saves memories should say
 in its SKILL.md to pass that tag in `--tags`. Saving a memory after a skill ran without a `skill-*` tag draws a
 reminder; re-adding a slug keeps its stored `skill-*` tags. Plugin prefixes are dropped (`plugin:pdf` -> `skill-pdf`).
 

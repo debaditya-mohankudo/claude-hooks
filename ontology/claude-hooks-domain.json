@@ -135,7 +135,7 @@
     },
     "SkillMemories": {
       "bounded_context": "Memory & Retrieval",
-      "definition": "Memories tagged for a skill, injected when that Skill tool call runs, skipping any the prompt's own injection already showed. Retrieval by exact skill tag, not BM25.",
+      "definition": "Memories tagged for a skill, injected when that Skill tool call runs or a prompt starts with /<name>, skipping any the prompt's own injection already showed; an only-repo:<name> tag limits one by cwd. Retrieval by exact skill tag, not BM25.",
       "evidence": "langchain_learning/nodes/_skill_memories.py:inject_for_skill"
     },
     "SkillTagNudge": {
@@ -190,7 +190,13 @@
       "subject": "UserPromptSubmit",
       "predicate": "determines",
       "object": "LoadMemoriesNode",
-      "note": "The only event that reaches BM25 memory retrieval -- there's nothing to score before the prompt exists. (SkillMemories injects on PostToolUse, by tag, not by score.)"
+      "note": "The only event that reaches BM25 memory retrieval -- there's nothing to score before the prompt exists. (SkillMemories injects by tag, not by score.)"
+    },
+    {
+      "subject": "UserPromptSubmit",
+      "predicate": "references",
+      "object": "SkillMemories",
+      "note": "A typed /<name> loads a skill with no Skill tool call, so the prompt itself is the trigger."
     },
     {
       "subject": "PreToolUse",
@@ -334,7 +340,7 @@
       "subject": "SkillMemories",
       "predicate": "relates",
       "object": "LoadMemoriesNode",
-      "note": "Sibling injection paths over the same MEMORY.sqlite: scored per prompt vs. exact tag per skill run; SkillMemories skips what the prompt already injected."
+      "note": "Sibling injection paths over the same MEMORY.sqlite: scored per prompt vs. exact tag per skill run or typed /<name>; SkillMemories skips what the prompt already injected."
     },
     {
       "subject": "SkillTagNudge",

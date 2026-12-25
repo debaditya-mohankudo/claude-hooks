@@ -220,25 +220,28 @@
         "All sections are markdown-formatted, emitted in a fixed order: '## Turn state', the user-context block (its own '## Dev personality' / '## Financial profile' / '## Relevant context' headings), '## Injected memories'"
       ],
       "created_at": "2026-06-29T09:47:25.284960+00:00",
-      "description": "Assembles the UserPromptSubmit additionalContext from the ctx dict _run_user_prompt_turn builds (session_store turn + loaded memories) into markdown sections. Rewritten task:173e6846 (2026-09-01) after the long STALE period (task:c2e36050): the pre-task:882d67fa pull-based task-context pipeline is entirely gone, and so is the task:996cc8f0 '## Active task' push block. The usage-ranked '## Suggested tools' / '## Suggested tool groups' blocks were removed in task:734841bf (find_cli replaced them). What remains is three small sections: turn identifiers, the rendered user-context ontology (hooks/user_context.py) and scored memories.",
+      "description": "Assembles the UserPromptSubmit additionalContext from the ctx dict _run_user_prompt_turn builds (session_store turn + loaded memories) into markdown sections: turn identifiers, the rendered user-context ontology (hooks/user_context.py) and scored memories (off by default, memory_prompt_inject). _handle_user_prompt_submit then appends the skill-tagged memory block when the prompt starts with /name (task:f4bbe2e8).",
       "evidence": [
         "hooks/dispatcher.py:_format_system_prompt",
         "hooks/user_context.py:render_user_context",
-        "tests/test_dispatcher.py:test_tool_hints_are_not_injected"
+        "tests/test_dispatcher.py:test_tool_hints_are_not_injected",
+        "tests/test_skill_memories.py:test_dispatcher_adds_typed_skill_block_after_the_turn_state"
       ],
       "invariants": [
         "'## Turn state' lists '- session_id: X' and/or '- prompt_id: Y', each line only when that value is present; the header is emitted if either is",
         "The user-context block is ctx['user_context'] appended verbatim (already stripped) when non-empty — _format_system_prompt owns none of its headings; render_user_context builds them from LIFE_OS/user-context-ontology.json (always_on nodes verbatim, tag-hit domain nodes as '## Relevant context'), falling back to dev_personality.md when the graph is unreadable",
         "'## Injected memories' renders each memory as '### {name} [{domain}]' followed by its stripped body; there is no token-budget trimming here (_enforce_context_budget was removed) — memories render exactly as the retriever scored/returned them",
         "No active-task section in any form: _format_system_prompt has no active_task branch and the handler no longer populates ctx['active_task'] (push cache removed task:173e6846). task-framework owns the active task; it is read via tasks__context, never pushed here",
-        "The one-shot node-output append is gone: no node sets pending_hook_output any more (removed with the graph, task:31fb711d), so _handle_user_prompt_submit appends nothing after _format_system_prompt",
         "No tool-hint sections: '## Suggested tools' / '## Suggested tool groups' were removed (task:734841bf), so a stray ctx['tool_hints'] key is ignored. find_cli resolves a task to a command on demand; tool_hints.sqlite stays only as its usage store.",
-        "Each section is emitted only when its data is non-empty; a ctx with no session_id/prompt_id, empty user_context and no memories yields an empty string"
+        "Each section is emitted only when its data is non-empty; a ctx with no session_id/prompt_id, empty user_context and no memories yields an empty string",
+        "The only thing _handle_user_prompt_submit appends after _format_system_prompt is the '## Memories for skill-<name>' block from _skill_memories.inject_for_prompt, and only for a typed /name with tagged memories (task:f4bbe2e8)"
       ],
-      "last_validated": "2026-11-25T00:00:00+00:00",
+      "last_validated": "2026-12-25T08:39:03.235093+00:00",
       "module": "hooks/dispatcher.py",
       "name": "dispatcher-system-prompt-assembly",
-      "related": []
+      "related": [
+        "skill-tagged-memory-injection"
+      ]
     },
     "encdb-waits-before-the-key-check": {
       "confidence": 0.8,
@@ -1083,6 +1086,33 @@
         "pretooluse-nudges-are-advisory"
       ]
     },
+    "skill-tagged-memory-injection": {
+      "confidence": 0.9,
+      "contracts": [
+        "inject_for_prompt runs on every prompt and resets the names injected for it, so a Skill call in the same turn does not repeat them",
+        "Both paths share _fetch, which writes the memory_audit row and the hit counts and never raises",
+        "A re-add keeps skill-* tags but drops only-repo:* unless it is passed again"
+      ],
+      "created_at": "2026-12-25T08:38:53.093637+00:00",
+      "description": "Memories tagged skill-<name> are injected by exact tag match when the Skill tool runs <name> (inject_for_skill, PostToolUse) or a prompt starts with /<name> (inject_for_prompt, UserPromptSubmit), at most three, newest first. An only-repo:<name> tag limits one to sessions whose cwd has a path part of that name.",
+      "evidence": [
+        "langchain_learning/nodes/_skill_memories.py:inject_for_prompt",
+        "langchain_learning/nodes/_skill_memories.py:in_repo",
+        "tests/test_skill_memories.py:test_typed_skill_prompt_injects_once_and_audits",
+        "tests/test_skill_memories.py:test_only_repo_limits_by_cwd"
+      ],
+      "invariants": [
+        "A typed command never writes _SKILLS_RUN, which drives the tag nudge",
+        "only-repo reads the hook cwd, not the repo a commit targets; with no cwd a limited memory is withheld"
+      ],
+      "last_validated": "2026-12-25T08:38:53.093674+00:00",
+      "module": "langchain_learning/nodes/_skill_memories.py",
+      "name": "skill-tagged-memory-injection",
+      "related": [
+        "memory-injectable-filter",
+        "skill-reminder"
+      ]
+    },
     "skill-use-measurement": {
       "confidence": 0.8,
       "contracts": [
@@ -1265,6 +1295,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-24T17:10:45.733977+00:00"
+    "updated_at": "2026-12-25T08:39:03.235152+00:00"
   }
 }

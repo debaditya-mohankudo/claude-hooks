@@ -128,10 +128,70 @@ def test_dispatcher_routes_skill_and_memory_nudge(db):
     from hooks import dispatcher
     with patch.object(sm, "inject_for_skill", return_value={"x": 1}) as inj:
         out = dispatcher._handle_post_tool_use(
-            {"tool_name": "Skill", "session_id": "s9", "tool_input": {"skill": "stock-tracker"}})
+            {"tool_name": "Skill", "session_id": "s9", "cwd": "/w/r", "tool_input": {"skill": "stock-tracker"}})
     assert out == {"x": 1}
-    inj.assert_called_once_with("s9", "stock-tracker")
+    inj.assert_called_once_with("s9", "stock-tracker", "/w/r")
     sm.note_skill_run("s9", "skill-stock-tracker")
     out = dispatcher._handle_post_tool_use(
         {"tool_name": "Bash", "session_id": "s9", "tool_input": {"command": "mac memory add foo --type feedback"}})
     assert "skill-stock-tracker" in out["hookSpecificOutput"]["additionalContext"]
+
+
+# --- typed /name prompts and the only-repo limit (task:f4bbe2e8) ---
+
+@pytest.fixture
+def live(db, tmp_path):
+    """Injection against the temp store; yields the audit rows' reader."""
+    audit = tmp_path / "audit.sqlite"
+    from langchain_learning.nodes import _memory_audit as ma
+    real = ma.record
+    with patch("langchain_learning.config.config") as cfg, \
+         patch("src.encdb.open_db", lambda p, readonly=False: sqlite3.connect(p)), \
+         patch.object(ma, "record", lambda *a, **k: real(*a, path=audit, **k)), \
+         patch("langchain_learning.nodes._memory_scoring.record_memory_hits"):
+        cfg.memory_db = db
+        yield lambda: ma.recent(10, path=audit)
+
+
+def test_typed_skill_prompt_injects_once_and_audits(live):
+    _add("a", "skill-stock-tracker")
+    assert "### a" in sm.inject_for_prompt("s1", "/stock-tracker bosch")
+    assert sm.inject_for_skill("s1", "stock-tracker") is None      # same turn: not repeated
+    assert [r["injected"] for r in live()] == [["a"]]
+    assert sm.inject_for_prompt("s1", "go on") == ""               # next prompt resets the record
+    assert sm.inject_for_skill("s1", "stock-tracker") is not None
+
+
+def test_typed_plugin_name_matches_and_does_not_drive_the_nudge(live):
+    _add("a", "skill-stock-tracker")
+    assert "### a" in sm.inject_for_prompt("s1", "/stock-tracker:stock-tracker")
+    assert sm.last_skill_tag("s1") == ""
+
+
+@pytest.mark.parametrize("prompt", ["", "/", "/clear", "/Users/x/stock-tracker", "run /stock-tracker", "stock-tracker"])
+def test_other_prompts_inject_nothing(live, prompt):
+    _add("a", "skill-stock-tracker")
+    assert sm.inject_for_prompt("s1", prompt) == ""
+    assert live() == []
+
+
+def test_typed_skill_skips_memories_already_in_the_prompt(live):
+    _add("a", "skill-stock-tracker")
+    assert sm.inject_for_prompt("s1", "/stock-tracker", already=["a"]) == ""
+
+
+def test_only_repo_limits_by_cwd(db):
+    _add("limited", "skill-stock-tracker, only-repo:cli-graph")
+    _add("free", "skill-stock-tracker, repo-rate")
+    names = lambda cwd: sorted(m["name"] for m in _lookup(db, cwd=cwd))
+    assert names("/w/cli-graph") == names("/w/cli-graph/find_cli") == ["free", "limited"]
+    assert names("/w/stock-tracker-mcp") == names("/w/cli-graph-old") == names("") == ["free"]
+
+
+def test_dispatcher_adds_typed_skill_block_after_the_turn_state(live):
+    from hooks import dispatcher
+    _add("a", "skill-stock-tracker")
+    out = dispatcher._handle_user_prompt_submit(
+        {"prompt": "/stock-tracker bosch", "session_id": "s7", "cwd": "/w/r"})
+    text = out["hookSpecificOutput"]["additionalContext"]
+    assert text.index("## Turn state") < text.index("## Memories for skill-stock-tracker")
