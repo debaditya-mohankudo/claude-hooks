@@ -99,6 +99,38 @@ def test_includes_memories():
     assert "remember this" in result
 
 
+def test_pointer_is_one_short_line_after_the_full_memories():
+    ptr = {"name": "ptr", "body": "**Opening** words\nnext line " + "word " * 60, "pointer": True}
+    result = _format_system_prompt(_base_ctx(memories=[{"name": "full", "body": "whole body"}, ptr]))
+    assert "### full\nwhole body" in result and "### ptr" not in result
+    line = result.splitlines()[-1]
+    assert line.startswith("- ptr: Opening words next line word") and line.endswith("word…")
+    assert len(line) <= len("- ptr: ") + 121
+    assert "mac memory get <name>" in result
+
+
+def test_pointers_alone_still_render():
+    result = _format_system_prompt(_base_ctx(memories=[
+        {"name": "p", "body": "", "pointer": True, "conflicts_with": ["q"]}]))
+    assert result.startswith("## Injected memories") and "- p (conflicts with: q)" in result
+
+
+def test_typed_skill_still_gets_a_memory_that_was_only_a_pointer(monkeypatch):
+    from hooks import dispatcher, session_store
+    from langchain_learning.nodes import _skill_memories
+    seen = []
+    monkeypatch.setattr(dispatcher, "_load_memories", lambda s: {"keywords": [], "memories": [
+        {"name": "full", "body": "b"}, {"name": "ptr", "body": "b", "pointer": True}]})
+    monkeypatch.setattr(_skill_memories, "inject_for_prompt",
+                        lambda sid, prompt, cwd, already: seen.extend(already) or "")
+    sid = f"{session_store.TEST_SESSION_PREFIX}pointer-skill"
+    try:
+        dispatcher._handle_user_prompt_submit({"session_id": sid, "prompt": "/commit the pointer change now", "cwd": "."})
+    finally:
+        session_store.end(sid)
+    assert seen == ["full"]
+
+
 def test_conflicting_memory_is_marked():
     mem = {"name": "claim", "body": "x", "conflicts_with": ["counter", "other"]}
     result = _format_system_prompt(_base_ctx(memories=[mem]))

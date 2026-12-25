@@ -325,7 +325,10 @@ def score_memories(
             scored[row["name"]] = (s, dict(row))
 
     n = top_n if top_n is not None else cfg.get("top_n", 5)
-    seed_pool = sorted(scored.items(), key=lambda x: -x[1][0])[: n * 2]
+    # Sized by the configured top_n, not the requested one, so asking for a longer list
+    # extends the ranking instead of reordering its head (task:4890cabe).
+    n_seeds = min(n, cfg.get("top_n", 5)) * 2
+    seed_pool = sorted(scored.items(), key=lambda x: -x[1][0])[:n_seeds]
 
     boosts = None
     if cfg.get("related_source", "links") == "links":

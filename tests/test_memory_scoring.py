@@ -438,3 +438,20 @@ def test_mismatch_count_lowers_score_but_keeps_the_memory(mem_conn):
     mem_conn.execute("UPDATE memories SET mismatch_count=50 WHERE name=?", (top,))
     names = _names(mem_conn, {"widget"})
     assert len(names) == 2 and names[-1] == top
+
+
+def test_asking_for_more_extends_the_ranking_without_reordering_it(monkeypatch):
+    """The link-boost seed pool follows the configured top_n, not the requested one (task:4890cabe)."""
+    seeds = []
+    monkeypatch.setattr("langchain_learning.nodes._memory_scoring._link_boosts",
+                        lambda conn, cfg, scores, pool, rows: seeds.append(len(pool)) or {})
+    monkeypatch.setattr("langchain_learning.nodes._memory_scoring.load_scoring_cfg", lambda: {**_CFG, "top_n": 1})
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE memories (id INTEGER PRIMARY KEY, name TEXT, type TEXT, tags TEXT, body TEXT, "
+                "related TEXT, updated TEXT, origin TEXT DEFAULT 'general')")
+    con.executemany("INSERT INTO memories (name, type, tags, body, related, updated) VALUES (?,'project',?,'b','','2026-01-01')",
+                    [(f"m{i}", "gate " + "pad " * i) for i in range(6)])
+    short = [m["name"] for m in score_memories({"gate"}, con, top_n=1)]
+    longer = [m["name"] for m in score_memories({"gate"}, con, top_n=5)]
+    assert seeds == [2, 2] and longer[:1] == short and len(longer) == 5

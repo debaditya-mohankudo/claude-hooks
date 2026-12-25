@@ -25,9 +25,11 @@ package UserPromptSubmitFlow {
         action loadMemories {
             doc /* On by default: with config.memory_prompt_inject off,
                  * memories is empty and keywords are tokenised alone.
-                 * LoadMemoriesNode scores MEMORY.sqlite against the prompt, except
-                 * prompts of five words or fewer and machine messages
-                 * (load_memories.skip_reason, task:beaee05c). The
+                 * LoadMemoriesNode scores MEMORY.sqlite against the prompt and
+                 * returns the top memory in full and the next
+                 * config.memory_pointers marked pointer (task:4890cabe);
+                 * a prompt of five words or fewer gets pointers only, a
+                 * machine message nothing (load_memories.skip_reason). The
                  * task-context pipeline that once sat beside it
                  * (load_active_task, load_related_tasks, summarize_task_context,
                  * cwd_domain_detect, log_task_events) is gone (task:882d67fa
@@ -49,7 +51,7 @@ package UserPromptSubmitFlow {
             doc /* dispatcher.py assembles additionalContext text from ctx:
                  * _format_system_prompt() renders the "## Dev personality" block
                  * (from vault_context) above "## Injected memories", then the
-                 * scored memories and tool hints. */
+                 * full memories and one line per pointer. */
         }
         action injectResponse {
             doc /* Response flows server.py -> client.py -> Claude Code, injecting the prompt. */

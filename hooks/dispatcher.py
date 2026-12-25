@@ -66,6 +66,20 @@ def _extract_prompt(hook_input: dict) -> str:
 # UserPromptSubmit
 # ---------------------------------------------------------------------------
 
+_POINTER_CHARS = 120
+
+
+def _pointer_line(mem: dict) -> str:
+    """'- name: opening of the body', cut at a word near _POINTER_CHARS."""
+    text = " ".join((mem.get("body") or "").replace("**", "").split())
+    if len(text) > _POINTER_CHARS:
+        text = text[:_POINTER_CHARS].rsplit(" ", 1)[0] + "…"
+    line = f"- {mem.get('name', '?')}: {text}" if text else f"- {mem.get('name', '?')}"
+    if mem.get("conflicts_with"):
+        line += f" (conflicts with: {', '.join(mem['conflicts_with'])})"
+    return line
+
+
 def _format_system_prompt(ctx: dict) -> str:
     """Convert the turn context dict into the injected system prompt block."""
     lines: list[str] = []
@@ -96,7 +110,7 @@ def _format_system_prompt(ctx: dict) -> str:
 
     if ctx["memories"]:
         lines.append("## Injected memories")
-        for mem in ctx["memories"]:
+        for mem in (m for m in ctx["memories"] if not m.get("pointer")):
             name   = mem.get("name", "?")
             body   = mem.get("body", "").strip()
             lines.append(f"### {name}")
@@ -104,6 +118,13 @@ def _format_system_prompt(ctx: dict) -> str:
                 lines.append(f"> conflicts with: {', '.join(mem['conflicts_with'])}")
             if body:
                 lines.append(body)
+            lines.append("")
+
+        pointers = [m for m in ctx["memories"] if m.get("pointer")]
+        if pointers:
+            lines.append("Possibly relevant, not shown in full. If one bears on the request, open it "
+                         "with `mac memory get <name>` before answering:")
+            lines.extend(_pointer_line(m) for m in pointers)
             lines.append("")
 
     # The '## Suggested tools' / '## Suggested tool groups' blocks are gone: they
@@ -143,6 +164,11 @@ def _log_tool_usage(state: dict) -> dict:
         from langchain_learning.nodes.log_tool_usage import LogToolUsageNode
         _log_tool_usage_node = LogToolUsageNode()
     return _log_tool_usage_node(state)
+
+
+def _full_memories(ctx: dict) -> list[dict]:
+    """The memories injected whole; pointers are only offered."""
+    return [m for m in ctx.get("memories", []) if not m.get("pointer")]
 
 
 def _run_user_prompt_turn(prompt: str, session_id: str, cwd: str) -> dict:
@@ -187,7 +213,7 @@ def _handle_user_prompt_submit(hook_input: dict) -> dict | None:
     system_prompt = _format_system_prompt(ctx)
     from langchain_learning.nodes import _skill_memories
     skill_block = _skill_memories.inject_for_prompt(
-        session_id, prompt, cwd, [m.get("name", "") for m in ctx.get("memories", [])])
+        session_id, prompt, cwd, [m.get("name", "") for m in _full_memories(ctx)])
     if skill_block:
         system_prompt = f"{system_prompt}\n\n{skill_block}".strip()
 
@@ -197,17 +223,18 @@ def _handle_user_prompt_submit(hook_input: dict) -> dict | None:
     # it is never pushed into the system prompt from here.
     memories_chars = sum(
         len(m.get("name", "")) + len(m.get("body", ""))
-        for m in ctx.get("memories", [])
+        for m in _full_memories(ctx)
     )
     from src.tools.tokens import count_tokens
-    memories_tokens = count_tokens("".join(m.get("body", "") for m in ctx.get("memories", [])))
+    memories_tokens = count_tokens("".join(m.get("body", "") for m in _full_memories(ctx)))
     prompt_tokens   = count_tokens(system_prompt)
     log.info(
-        "UPS done: session=%s elapsed_ms=%.0f memories=%d "
+        "UPS done: session=%s elapsed_ms=%.0f memories=%d pointers=%d "
         "ctx_chars(memories=%d) ctx_tokens(memories=%d) "
         "prompt_chars=%d prompt_tokens=%d",
         session_id[:8], elapsed_ms,
-        len(ctx.get("memories", [])),
+        len(_full_memories(ctx)),
+        len(ctx.get("memories", [])) - len(_full_memories(ctx)),
         memories_chars,
         memories_tokens,
         len(system_prompt), prompt_tokens,

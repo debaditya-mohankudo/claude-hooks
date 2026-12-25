@@ -262,8 +262,9 @@ class TestTmpCwdFixedMemories:
         })
         assert r.status_code == 200
         prompt = r.json().get("hookSpecificOutput", {}).get("additionalContext", "")
-        assert "### test-fixture-alpha" in prompt
-        assert "### test-fixture-beta" in prompt
+        # One memory in full, the other as a one-line pointer; which is which is a score tie.
+        shown = {n: (f"### test-fixture-{n}\n" in prompt, f"- test-fixture-{n}: " in prompt) for n in ("alpha", "beta")}
+        assert sorted(shown.values()) == [(False, True), (True, False)]
 
 
 # ---------------------------------------------------------------------------

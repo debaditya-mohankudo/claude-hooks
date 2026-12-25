@@ -35,6 +35,11 @@ class _Config(BaseSettings):
     # Turn off with CLAUDE_HOOKS_MEMORY_PROMPT_INJECT=0 (or flip this) and restart the hook server.
     memory_prompt_inject: bool = Field(default=True)
 
+    # One-line pointers listed after the top note, which alone is injected in full; prompts of five words
+    # or fewer get pointers only (task:4890cabe). 0 restores memory_top_n full notes and nothing for short
+    # prompts: set CLAUDE_HOOKS_MEMORY_POINTERS=0 and restart the hook server.
+    memory_pointers: int = Field(default=9, ge=0)
+
     # Memory scoring tunables (override via CLAUDE_HOOKS_MEMORY_* env vars)
     memory_top_n: int = Field(default=3)
     memory_tag_weight: float = Field(default=3.0)

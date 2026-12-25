@@ -2,6 +2,7 @@
 import pytest
 
 from langchain_learning.nodes import _memory_audit as audit
+from langchain_learning.nodes import load_memories
 from langchain_learning.nodes._memory_scoring import area_tokens
 from langchain_learning.nodes.load_memories import LoadMemoriesNode
 
@@ -18,6 +19,11 @@ class _Stub:
 
 def _mem(name, tags=""):
     return {"name": name, "tags": tags}
+
+
+@pytest.fixture
+def no_pointers(monkeypatch):
+    monkeypatch.setattr(load_memories, "config", load_memories.config.model_copy(update={"memory_pointers": 0}))
 
 
 def _run(node, prompt, session="s1"):
@@ -133,13 +139,64 @@ def test_recent_unmarked_only():
     ('<cross-session-message from="uds:/x">please check the calendar</cross-session-message>', "machine"),
     ("<task-notification>\n<task-id>b1</task-id> finished the run", "machine"),
 ])
-def test_skipped_prompt_injects_nothing_and_is_audited(prompt, reason):
+def test_skipped_prompt_injects_nothing_and_is_audited(prompt, reason, no_pointers):
     stub = _Stub([_mem("m")])
     out = _run(LoadMemoriesNode(retriever=stub), prompt)
     assert out["memories"] == [] and stub.seen == []
     row = audit.recent()[0]
     assert row["skipped"] == reason and row["injected"] == []
     assert audit.recent(unmarked_only=True) == []
+
+
+def _split(out):
+    return ([m["name"] for m in out["memories"] if not m.get("pointer")],
+            [m["name"] for m in out["memories"] if m.get("pointer")])
+
+
+def test_long_prompt_gets_one_full_memory_and_pointers():
+    names = [f"m{i}" for i in range(12)]
+    out = _run(LoadMemoriesNode(retriever=_Stub([_mem(n) for n in names])), "commit and push it to main")
+    assert _split(out) == (names[:1], names[1:10])
+    row = audit.recent()[0]
+    assert row["injected"] == names[:1] and row["pointers"] == names[1:10]
+
+
+def test_short_prompt_gets_pointers_only():
+    out = _run(LoadMemoriesNode(retriever=_Stub([_mem("a"), _mem("b")])), "commit and push it now")
+    assert _split(out) == ([], ["a", "b"])
+    row = audit.recent()[0]
+    assert row["injected"] == [] and row["pointers"] == ["a", "b"] and row["skipped"] is None
+    assert audit.recent(unmarked_only=True) == []   # nothing on it can be marked
+
+
+def test_machine_prompt_gets_no_pointers():
+    stub = _Stub([_mem("m")])
+    assert _run(LoadMemoriesNode(retriever=stub), "<agent-message>x</agent-message>")["memories"] == []
+    assert stub.seen == []
+
+
+def test_pointers_off_returns_every_memory_in_full(no_pointers):
+    out = _run(LoadMemoriesNode(retriever=_Stub([_mem("a"), _mem("b"), _mem("c")])), "commit and push it to main")
+    assert _split(out) == (["a", "b", "c"], [])
+
+
+def test_a_pointer_does_not_count_as_injected(monkeypatch):
+    from langchain_learning.nodes import _memory_scoring, _skill_memories as sm
+    hits = []
+    monkeypatch.setattr(_memory_scoring, "record_memory_hits", hits.extend)
+    _run(LoadMemoriesNode(retriever=_Stub([_mem("a"), _mem("b")])), "commit and push it to main", session="ptr")
+    assert hits == ["a"] and sm._PROMPT_INJECTED["ptr"] == {"a"}
+
+
+def test_short_prompts_with_pointers_do_not_age_out_carried_areas():
+    stub = _Stub([_mem("m", "mac-calendar")])
+    node = LoadMemoriesNode(retriever=stub)
+    _run(node, "the first long prompt about something")
+    stub.memories = [_mem("n", "plain")]
+    for _ in range(5):
+        _run(node, "ok")
+    _run(node, "yes, go ahead with it then")
+    assert "calendar" in stub.seen[-1]
 
 
 def test_six_words_retrieve():

@@ -31,8 +31,8 @@ def main() -> None:
     if a.cmd == "list":
         for r in audit.recent(a.n, unmarked_only=a.unmarked):
             print(f"#{r['id']} {r['prompt'][:70]!r} carried={r['carried']}" + (f" skipped={r['skipped']}" if r['skipped'] else ""))
-            for c in r["candidates"][:6]:
-                tag = "*" if c["name"] in r["injected"] else " "
+            for c in r["candidates"][:10]:
+                tag = "*" if c["name"] in r["injected"] else "+" if c["name"] in r["pointers"] else " "
                 print(f"   {tag} {c['score']:>6}  {c['name']}  hits={c['hits']}  {(r['verdict'] or {}).get(c['name'], '')}")
     elif a.cmd == "mark":
         verdicts = {}

@@ -52,7 +52,7 @@ The Bash gate is a regex over the command, or over a file passed via `-F`; the `
 
 ## claude-hooks, briefly
 
-Underneath the gates is a small FastAPI server that handles Claude Code's hook events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, plus `SessionStart`/`SessionEnd`) and handles each one in a single dispatcher (`hooks/dispatcher.py`). Prompts of more than five words get the top matching memories injected (`memory_prompt_inject` in `src/config.py` turns this off). The server records which MCP tools get used. Memories and tool-usage stats are persisted in SQLite stores under `~/.claude`, durable across restarts; per-session state is a plain in-process dict (`hooks/session_store.py`). Either way, nothing above (gates, memory) depends on Claude's own context window to stay coherent.
+Underneath the gates is a small FastAPI server that handles Claude Code's hook events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, plus `SessionStart`/`SessionEnd`) and handles each one in a single dispatcher (`hooks/dispatcher.py`). A prompt gets the best-matching memory in full and one-line pointers to the next nine; prompts of five words or fewer get pointers only (`memory_prompt_inject` in `src/config.py` turns this off, `memory_pointers` sets the pointer count). The server records which MCP tools get used. Memories and tool-usage stats are persisted in SQLite stores under `~/.claude`, durable across restarts; per-session state is a plain in-process dict (`hooks/session_store.py`). Either way, nothing above (gates, memory) depends on Claude's own context window to stay coherent.
 
 **The full architecture** — components, design decisions, database inventory, the dispatcher flow: [Architecture](docs/ARCHITECTURE.md).
 
