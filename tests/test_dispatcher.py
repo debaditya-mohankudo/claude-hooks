@@ -292,3 +292,9 @@ def test_prompt_memory_retrieval_is_skipped_when_suspended(monkeypatch):
     finally:
         session_store.end(sid)
     assert ctx["memories"] == [] and "gold" in ctx["keywords"]
+
+
+def test_prompt_memory_retrieval_is_on_by_default():
+    from src.config import _Config
+
+    assert _Config.model_fields["memory_prompt_inject"].default is True
