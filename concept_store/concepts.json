@@ -1177,7 +1177,8 @@
         "src/tools/tool_audit.py:_note_failure",
         "src/tools/tool_audit.py:record_turn_event",
         "hooks/dispatcher.py:_handle_interrupt",
-        "hooks/dispatcher.py:_handle_stop_failure"
+        "hooks/dispatcher.py:_handle_stop_failure",
+        "tests/test_tool_audit.py:test_write_failures_are_counted_under_the_local_day"
       ],
       "invariants": [
         "Every string value in tool_input is capped at 256 chars before masking, then the whole text at 4096, because bash_audit.mask() is super-linear on long input; a secret longer than 256 chars in one value is cut, not stored.",
@@ -1194,9 +1195,10 @@
         "The missing scan reads only top-level <project>/<session>.jsonl, skips sidechain lines and TEST_PREFIXES sessions, and starts at the audit's first row; before that bound it listed 339 false gaps on 2026-12-16 (task:d1ec0221).",
         "audit_gaps numbers are only an outage signal once read against time: on 2026-12-17 the first run showed unpaired 301 and missing 22, all explained by the outcome writer shipping at 11:03, the swapped route arguments 11:18-11:33, and a server restart 11:29-11:34. unpaired is not bounded below at the first outcome row, so a rollout day reads as an outage (task:d1ec0221 introspection).",
         "No sidechain tool_use lines existed in 24h of real transcripts (0 of 1124), so the sidechain exclusion in the missing scan is pinned only by its test, not by real data.",
-        "Interrupt payload verified live 2026-12-17: it carries reason (stop on an Esc), session_id, prompt_id, transcript_path, cwd, model, effort, permission_mode, context_window, source, via and hook_event_name, and no tool_use_id, so an interrupt cannot be joined to the call it cancelled by id; the only link is session_id plus time (the Interrupt row landed 2 s after the unpaired Bash call). Interrupts are read beside --unpaired, they write no outcome row. The StopFailure payload is still unverified (no real event seen): `reason` falls back through reason/error_type/error/matcher and payload_keys records what arrives. turn_event rows appear only after the hook server restarts on this code (restarted 2026-12-17)."
+        "Interrupt payload verified live 2026-12-17: it carries reason (stop on an Esc), session_id, prompt_id, transcript_path, cwd, model, effort, permission_mode, context_window, source, via and hook_event_name, and no tool_use_id, so an interrupt cannot be joined to the call it cancelled by id; the only link is session_id plus time (the Interrupt row landed 2 s after the unpaired Bash call). Interrupts are read beside --unpaired, they write no outcome row. The StopFailure payload is still unverified (no real event seen): `reason` falls back through reason/error_type/error/matcher and payload_keys records what arrives. turn_event rows appear only after the hook server restarts on this code (restarted 2026-12-17).",
+        "Stored stamps (tool_audit.ts and tool_audit_failures.log) are UTC; audit_gaps days and --since are local. Every source in handle_gaps must be converted to local time before it is filtered or bucketed; comparing the raw date misfiles rows from 00:00 to 05:30 IST. A failure-log line without a readable stamp is skipped (task:07c1d533)."
       ],
-      "last_validated": "2026-12-17T07:03:10.765157+00:00",
+      "last_validated": "2026-12-25T19:11:13.149228+00:00",
       "module": "src/tools/tool_audit.py",
       "name": "tool-audit-log",
       "related": []
@@ -1301,6 +1303,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-25T19:06:25.517669+00:00"
+    "updated_at": "2026-12-25T19:11:13.149338+00:00"
   }
 }
