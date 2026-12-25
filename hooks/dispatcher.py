@@ -70,11 +70,14 @@ _POINTER_CHARS = 120
 
 
 def _pointer_line(mem: dict) -> str:
-    """'- name: opening of the body', cut at a word near _POINTER_CHARS."""
+    """'- name (extends other): opening of the body', cut at a word near _POINTER_CHARS."""
     text = " ".join((mem.get("body") or "").replace("**", "").split())
     if len(text) > _POINTER_CHARS:
         text = text[:_POINTER_CHARS].rsplit(" ", 1)[0] + "…"
-    line = f"- {mem.get('name', '?')}: {text}" if text else f"- {mem.get('name', '?')}"
+    head = f"- {mem.get('name', '?')}"
+    if mem.get("links"):
+        head += f" ({'; '.join(f'{label} {name}' for label, name in mem['links'])})"
+    line = f"{head}: {text}" if text else head
     if mem.get("conflicts_with"):
         line += f" (conflicts with: {', '.join(mem['conflicts_with'])})"
     return line

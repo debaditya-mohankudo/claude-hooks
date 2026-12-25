@@ -115,6 +115,12 @@ def test_pointers_alone_still_render():
     assert result.startswith("## Injected memories") and "- p (conflicts with: q)" in result
 
 
+def test_pointer_names_its_links_before_the_body():
+    result = _format_system_prompt(_base_ctx(memories=[
+        {"name": "p", "body": "text", "pointer": True, "links": [("extends", "a"), ("source of", "b")]}]))
+    assert "- p (extends a; source of b): text" in result
+
+
 def test_typed_skill_still_gets_a_memory_that_was_only_a_pointer(monkeypatch):
     from hooks import dispatcher, session_store
     from langchain_learning.nodes import _skill_memories

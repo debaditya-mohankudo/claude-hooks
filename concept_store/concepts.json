@@ -225,18 +225,21 @@
         "hooks/dispatcher.py:_format_system_prompt",
         "hooks/user_context.py:render_user_context",
         "tests/test_dispatcher.py:test_tool_hints_are_not_injected",
-        "tests/test_skill_memories.py:test_dispatcher_adds_typed_skill_block_after_the_turn_state"
+        "tests/test_skill_memories.py:test_dispatcher_adds_typed_skill_block_after_the_turn_state",
+        "tests/test_dispatcher.py:test_pointer_names_its_links_before_the_body",
+        "langchain_learning/nodes/_memory_scoring.py:_mark_links"
       ],
       "invariants": [
         "'## Turn state' lists '- session_id: X' and/or '- prompt_id: Y', each line only when that value is present; the header is emitted if either is",
         "The user-context block is ctx['user_context'] appended verbatim (already stripped) when non-empty — _format_system_prompt owns none of its headings; render_user_context builds them from LIFE_OS/user-context-ontology.json (always_on nodes verbatim, tag-hit domain nodes as '## Relevant context'), falling back to dev_personality.md when the graph is unreadable",
-        "'## Injected memories' renders each full memory as '### {name}' followed by its stripped body, then memories marked pointer as one '- name: opening of the body' line each (_pointer_line, ~120 characters) under a line naming `mac memory get`; there is no token-budget trimming here (_enforce_context_budget was removed)",
         "No active-task section in any form: _format_system_prompt has no active_task branch and the handler no longer populates ctx['active_task'] (push cache removed task:173e6846). task-framework owns the active task; it is read via tasks__context, never pushed here",
         "No tool-hint sections: '## Suggested tools' / '## Suggested tool groups' were removed (task:734841bf), so a stray ctx['tool_hints'] key is ignored. find_cli resolves a task to a command on demand; tool_hints.sqlite stays only as its usage store.",
         "Each section is emitted only when its data is non-empty; a ctx with no session_id/prompt_id, empty user_context and no memories yields an empty string",
-        "The only thing _handle_user_prompt_submit appends after _format_system_prompt is the '## Memories for skill-<name>' block from _skill_memories.inject_for_prompt, and only for a typed /name with tagged memories (task:f4bbe2e8)"
+        "The only thing _handle_user_prompt_submit appends after _format_system_prompt is the '## Memories for skill-<name>' block from _skill_memories.inject_for_prompt, and only for a typed /name with tagged memories (task:f4bbe2e8)",
+        "'## Injected memories' renders each full memory as '### {name}' followed by its stripped body, then memories marked pointer as one '- name (extends other): opening of the body' line each (_pointer_line, ~120 characters of body) under a line naming `mac memory get`; there is no token-budget trimming here (_enforce_context_budget was removed)",
+        "The link label on a pointer comes from _mark_links in _memory_scoring.py: each linked pair of returned memories is named once, on the lower-ranked one; relates_to is named only towards the best match and only when the pair has no typed edge (task:1adbed80)"
       ],
-      "last_validated": "2026-12-25T08:39:03.235093+00:00",
+      "last_validated": "2026-12-25T19:06:25.516943+00:00",
       "module": "hooks/dispatcher.py",
       "name": "dispatcher-system-prompt-assembly",
       "related": [
@@ -1298,6 +1301,6 @@
     "commit": "5f62c6b5150a20fe7198d7bd6c155c4b3c0d3101",
     "extracted_at": "2026-07-23T05:42:23Z",
     "note": "incremental upsert (task:a2fd402d)",
-    "updated_at": "2026-12-25T08:39:03.235152+00:00"
+    "updated_at": "2026-12-25T19:06:25.517669+00:00"
   }
 }

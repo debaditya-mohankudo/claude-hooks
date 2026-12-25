@@ -208,6 +208,35 @@ def test_loop_rows_are_not_injected_directly_or_as_neighbours(link_conn):
     assert [m["name"] for m in _run(link_conn, {"gate"})] == ["seed"]
 
 
+def _linked_trio(conn, *edges):
+    """best > mid > low by rank; returns {name: links} after adding (src, dst, type) edges."""
+    _insert(conn, "best", tags="gate door key", body="x")
+    _insert(conn, "mid", tags="gate door", body="x")
+    _insert(conn, "low", tags="gate", body="x")
+    for edge in edges:
+        _link(conn, *edge)
+    top = _run(conn, {"gate", "door", "key"}, related_boost_factor=0, rare_term_df=8)
+    assert [m["name"] for m in top] == ["best", "mid", "low"]
+    return {m["name"]: m.get("links") for m in top}
+
+
+def test_typed_link_is_named_once_on_the_lower_ranked_memory(link_conn):
+    links = _linked_trio(link_conn, ("mid", "best", "extends"), ("best", "low", "extends"),
+                         ("mid", "low", "learned_from"))
+    assert links == {"best": None, "mid": [("extends", "best")],
+                     "low": [("extended by", "best"), ("source of", "mid")]}
+
+
+def test_relates_to_is_named_only_towards_the_best_match(link_conn):
+    links = _linked_trio(link_conn, ("best", "mid", "relates_to"), ("low", "mid", "relates_to"))
+    assert links == {"best": None, "mid": [("relates to", "best")], "low": None}
+
+
+def test_typed_link_hides_relates_to_on_the_same_pair(link_conn):
+    links = _linked_trio(link_conn, ("mid", "best", "relates_to"), ("mid", "best", "extends"))
+    assert links["mid"] == [("extends", "best")]
+
+
 def test_contradicting_pair_is_marked_and_not_boosted(link_conn):
     _insert(link_conn, "claim", tags="gate", body="gate")
     _insert(link_conn, "counter", tags="gate", body="gate")

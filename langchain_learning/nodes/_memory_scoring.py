@@ -291,6 +291,46 @@ def _mark_conflicts(conn, top: list[dict]) -> None:
         by_id[b].setdefault("conflicts_with", []).append(by_id[a]["name"])
 
 
+# How the lower-ranked memory of a pair relates to the higher: type -> (it is src, it is dst).
+# contradicts has its own mark; a superseded memory is never returned (injectable_sql).
+_LINK_LABELS = {
+    "extends":      ("extends", "extended by"),
+    "learned_from": ("learned from", "source of"),
+    "relates_to":   ("relates to", "relates to"),
+}
+
+
+def _mark_links(conn, top: list[dict]) -> None:
+    """Tag returned memories with `links`: [(label, name)] to higher-ranked returned ones.
+
+    Each pair is named once, on its lower-ranked side. relates_to is nearly every edge, so
+    it is kept only towards the best match, and dropped when the pair also has a typed edge.
+    """
+    rank = {m["id"]: i for i, m in enumerate(top) if m.get("id") is not None}
+    if len(rank) < 2:
+        return
+    ph = ",".join("?" * len(rank))
+    try:
+        edges = conn.execute(
+            f"SELECT src_id, dst_id, type FROM memory_links "
+            f"WHERE src_id IN ({ph}) AND dst_id IN ({ph})", [*rank, *rank],
+        ).fetchall()
+    except sqlite3.Error:
+        return
+    pairs: dict[tuple[int, int], set[tuple[str, str]]] = {}
+    for src, dst, etype in edges:
+        if etype not in _LINK_LABELS:
+            continue
+        low, high = max(rank[src], rank[dst]), min(rank[src], rank[dst])
+        label = _LINK_LABELS[etype][0 if rank[src] == low else 1]
+        pairs.setdefault((low, high), set()).add((etype, label))
+    for (low, high), found in sorted(pairs.items()):
+        typed = sorted(label for etype, label in found if etype != "relates_to")
+        labels = typed or (["relates to"] if high == 0 else [])
+        for label in labels:
+            top[low].setdefault("links", []).append((label, top[high]["name"]))
+
+
 def score_memories(
     tokens: set[str],
     conn: sqlite3.Connection,
@@ -305,7 +345,8 @@ def score_memories(
     After the initial keyword scoring pass, applies a graph-neighbour
     boost: each high-scoring memory lifts those memory_links neighbours that
     hit a prompt term by related_boost_factor × seed_score (see _link_boosts)
-    and tags returned contradicting pairs with `conflicts_with`. related_source="related" (or an unusable memory_links)
+    and tags returned contradicting pairs with `conflicts_with` and other linked
+    pairs with `links` (see _mark_links). related_source="related" (or an unusable memory_links)
     keeps the legacy `related`-column boost.
     """
     cfg = load_scoring_cfg()
@@ -358,6 +399,7 @@ def score_memories(
         _fill_trace(trace, all_scored[: n * 2], tokens)
     if graph_ok:
         _mark_conflicts(conn, top)
+        _mark_links(conn, top)
     return top
 
 
