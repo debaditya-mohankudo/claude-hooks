@@ -87,6 +87,16 @@ def test_readd_keeps_edges(db):
     assert _edges(db) == 1
 
 
+def test_readd_without_links_keeps_typed_edges_and_their_direction(db):
+    """The add-memory update recipe passes new links only, relying on this (task:98cf0542)."""
+    _add("older"); _add("mid", links=[{"to": "older", "type": "extends"}])
+    _add("newer", links=[{"to": "mid", "type": "supersedes"}])
+    before = mem.handle_get("mid")["links"]
+    assert {x["direction"] for x in before} == {"in", "out"}
+    _add("mid")
+    assert mem.handle_get("mid")["links"] == before
+
+
 def test_batch_links_can_target_same_batch_and_bad_one_is_isolated(db):
     r = mem.handle_add_batch([
         {"name": "x", "type": "project", "body": "b"},

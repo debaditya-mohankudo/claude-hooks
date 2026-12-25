@@ -3,8 +3,10 @@
 This repo gives a coding agent a memory and a context. Hooks fire on every turn,
 assemble what's worth knowing — scored memories, the turn state, the user's
 ambient context, skill-tagged memories when a skill runs — and inject it before
-the model sees it. The active task is injected by task-framework's own hook,
-not this one.
+the model sees it. The active task is not injected: the agent reads it with
+`tasks__active` or `tasks__context`. The one exception is a kitty tab launched for
+a task, where task-framework's own hook (`taskfw/kitty/hook.py`) adds that tab's
+fixed task to each prompt.
 
 That premise has one hard consequence, and it shapes everything here: **context
 the agent trusts but that isn't true is worse than no context at all.** A missing

@@ -108,13 +108,16 @@ every column it is given and **resets `related` to empty when `--related` is omi
 1. `mac memory get <slug>` and keep its current `body`, `tags`, `related` and `links`. Build the
    whole update from this JSON, not from an earlier scratchpad body file or from what you
    remember passing before (the stored row is the source of truth and may have been edited since).
-   Write `body` to a file, set `--tags` to `tags` plus the new ones, `--related` to `related`,
-   and `--links` to `[{"to": l.name, "type": l.type}]` for each entry in `links` plus the new ones.
+   Write `body` to a file, set `--tags` to `tags` plus the new ones, `--related` to `related` plus
+   any new slugs, and `--links` to the **new links only** (omit it when there are none). Stored
+   edges survive a re-add, so never copy `links` back: `get` also lists incoming edges
+   (`"direction": "in"`), and `--links` always writes outgoing ones, so an incoming `supersedes`
+   or `extends` comes back reversed.
    Dedupe new tags case-insensitively against the old string. Afterwards `mac memory get` again and confirm
-   the body length and `related` match what you started with.
+   the body length and `related` match what you started with, and that `links` gained only the new ones.
 2. Re-add with the full current body (never a placeholder: a placeholder body overwrites the
-   real one) and with `--tags` set to the old tags plus the new ones, `--related` and `--links` set
-   to the old list plus the new ones.
+   real one) and with `--tags` and `--related` set to the old list plus the new
+   ones, and `--links` to the new links only.
 3. To add tags or edges to *several* memories at once without re-adding bodies, edit the rows
    directly through `encdb` (below). That is a write to the shared store: snapshot first, say so,
    and do it only when the user asked for the edit.
@@ -152,7 +155,9 @@ c.commit()"
 
 ## Traps
 
-- **Omitting `--related` on a re-add wipes the links column.** Always pass it back.
+- **Omitting `--related` on a re-add wipes the `related` column** (stored edges stay). Always pass it back.
+- **Copying `links` from `get` into `--links` reverses incoming edges.** The store
+  held two pairs of memories each marked as extending the other (found 2026-12-25). Pass new links only.
 - **A placeholder body overwrites the real body** (92 memories once lost theirs this way). Fetch
   the body with `mac memory get` first.
 - **A re-add replaces ordinary tags; only stored `skill-*` tags survive.** Tested 2026-11-24 on

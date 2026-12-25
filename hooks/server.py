@@ -208,8 +208,8 @@ async def user_prompt_submit(request: Request):
     Returns hookSpecificOutput.additionalContext with the turn state, the rendered
     user context and the BM25-scored memories. Tool hints, domain classification and
     task context are no longer injected (dispatcher._format_system_prompt tombstone;
-    task-framework's own hook injects the active task). Records the prompt to the
-    server_memory timeline.
+    the active task is read with tasks__active, not pushed from here). Records the prompt to
+    the server_memory timeline.
     All lc.* node logs write immediately to claude_hooks.sqlite via SQLiteHandler.
     """
     _, result = await _run_event(request, "UserPromptSubmit", _user_prompt_submit_sync)
