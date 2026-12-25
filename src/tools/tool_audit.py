@@ -401,7 +401,7 @@ def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", 
         min_unpaired: Per-session unpaired count that earns a listing.
         projects_dir: Transcript root (default ~/.claude/projects).
     """
-    from datetime import date, datetime
+    from datetime import date, datetime, timezone
     since = since or date.today().isoformat()
     try:
         start = datetime.strptime(since[:10], "%Y-%m-%d")
@@ -431,9 +431,13 @@ def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", 
 
     try:
         for line in open(base / FAILURE_LOG, encoding="utf-8", errors="replace"):
-            ts = line.split("\t", 1)[0]
-            if ts[:10] >= since[:10]:
-                day(ts[:10])["write_failures"] += 1
+            try:   # stamps are UTC, report days are local
+                when = datetime.strptime(line.split("\t", 1)[0], "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                continue
+            d = when.replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d")
+            if d >= since[:10]:
+                day(d)["write_failures"] += 1
     except OSError:
         pass
 

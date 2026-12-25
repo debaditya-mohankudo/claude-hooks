@@ -267,6 +267,25 @@ def test_write_failure_is_counted_when_connect_raises(db, monkeypatch):
     assert line[1:4] == ["record", "s1", "toolu_1"] and "locked" in line[4]
 
 
+def test_write_failures_are_counted_under_the_local_day(db, monkeypatch):
+    import time
+    (db.parent / tool_audit.FAILURE_LOG).write_text(
+        "2026-12-25 18:29:59\trecord\ts1\tt1\tlocked\n"      # 23:59 IST on the 25th
+        "2026-12-25 18:30:00\trecord\ts1\tt2\tlocked\n"      # 00:00 IST on the 26th
+        "not a stamp\n")
+    try:
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "Asia/Kolkata")
+            time.tzset()
+            def count(since):
+                r = tool_audit.handle_gaps(since=since, projects_dir=str(db.parent / "none"), db=db)
+                return {d["day"]: d["write_failures"] for d in r["days"]}
+            assert count("2026-12-26") == {"2026-12-26": 1}
+            assert count("2026-12-25") == {"2026-12-26": 1, "2026-12-25": 1}
+    finally:
+        time.tzset()
+
+
 def test_unbounded_failure_note_never_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(tool_audit, "default_db", lambda: tmp_path / "missing_dir" / "x.sqlite")
     tool_audit._note_failure("record", RuntimeError("x"))     # unwritable location: swallowed
