@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from langchain_learning.nodes._memory_scoring import (
+    _mark_links,
     record_memory_hits,
     score_memories,
 )
@@ -235,6 +236,18 @@ def test_relates_to_is_named_only_towards_the_best_match(link_conn):
 def test_typed_link_hides_relates_to_on_the_same_pair(link_conn):
     links = _linked_trio(link_conn, ("mid", "best", "relates_to"), ("mid", "best", "extends"))
     assert links["mid"] == [("extends", "best")]
+
+
+def test_unreadable_links_table_still_returns_memories_without_links(link_conn):
+    _insert(link_conn, "best", tags="gate door", body="x")
+    _insert(link_conn, "low", tags="gate", body="x")
+    _link(link_conn, "low", "best", "extends")
+    assert "links" in _run(link_conn, {"gate", "door"})[1]
+    link_conn.execute("DROP TABLE memory_links")
+    top = _run(link_conn, {"gate", "door"})
+    _mark_links(link_conn, top)     # called directly too: score_memories skips it here
+    assert [m["name"] for m in top] == ["best", "low"]
+    assert not any("links" in m for m in top)
 
 
 def test_contradicting_pair_is_marked_and_not_boosted(link_conn):
