@@ -271,6 +271,25 @@ CREATE TABLE IF NOT EXISTS turn_event (
 """
 
 
+# One row per skill start (task:68f1ed2b): a typed `/name` (source 'typed') or a Skill tool call
+# (source 'tool'). Records that the skill started, not that it finished. `args` is the text after
+# the name, masked and cut by skill_runs. A (session, skill, ts, source) key keeps a backfill re-run
+# from adding rows twice.
+SKILL_RUNS_DDL = """
+CREATE TABLE IF NOT EXISTS skill_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TIMESTAMP DEFAULT (datetime('now')),
+    session_id  TEXT,
+    skill       TEXT NOT NULL,
+    args        TEXT DEFAULT '',
+    source      TEXT NOT NULL,
+    cwd         TEXT DEFAULT '',
+    UNIQUE (session_id, skill, ts, source)
+)
+"""
+SKILL_RUNS_INDEX = "CREATE INDEX IF NOT EXISTS skill_runs_skill ON skill_runs (skill, ts)"
+
+
 def migrate_tool_hints_db(conn: sqlite3.Connection) -> None:
     """Additive migrations for tool_hints.sqlite."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(mcp_tool_hints)")}

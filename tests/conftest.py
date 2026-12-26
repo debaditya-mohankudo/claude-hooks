@@ -310,3 +310,10 @@ def _isolate_tool_audit(tmp_path, monkeypatch):
     """No test may write into the real tool_audit table; it is never pruned (task:d9935ce0)."""
     from src.tools import tool_audit
     monkeypatch.setattr(tool_audit, "default_db", lambda: tmp_path / "tool_audit.sqlite")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_skill_runs(tmp_path, monkeypatch):
+    """No test may write into the real skill_runs table; it is never pruned (task:68f1ed2b)."""
+    from src.tools import skill_runs
+    monkeypatch.setattr(skill_runs, "default_db", lambda: tmp_path / "skill_runs.sqlite")

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from hooks.core.mac_command import parse_bash
 from hooks.core.shell_command import drop_heredoc_bodies, git_calls
+from src.tools import skill_runs
 from langchain_learning.nodes._skill_memories import TAG_PREFIX, skill_tag
 from src.logger import get_logger
 
@@ -61,14 +62,19 @@ def _prescribes_vault_write(name: str, cwd: str) -> bool:
     return False
 
 
-def note_loaded(session_id: str, skill: str, cwd: str = "") -> None:
-    """Record a skill loaded by a Skill call or a typed command. Never raises."""
+def note_loaded(session_id: str, skill: str, cwd: str = "", args: str = "",
+                source: str = "tool") -> None:
+    """Record a skill loaded by a Skill call or a typed command. Never raises.
+
+    The start is also written to skill_runs (task:68f1ed2b); source is 'tool' or 'typed'.
+    """
     try:
         name = skill_tag(skill).removeprefix(TAG_PREFIX)
         # A "/" left over means the prompt began with a file path, not a command.
         if not session_id or not name or "/" in name:
             return
         _bucket(_LOADED, session_id, dict)[name] = _prescribes_vault_write(name, cwd)
+        skill_runs.record(session_id, skill, args, source, cwd)
     except Exception as exc:
         _log.warning("skill reminder: recording %r failed: %s", skill, exc)
 
@@ -77,7 +83,8 @@ def note_prompt(session_id: str, prompt: str, cwd: str = "") -> None:
     """A prompt starting `/name` loads that skill without any Skill tool call."""
     words = (prompt or "").split(maxsplit=1)
     if words and words[0].startswith("/"):
-        note_loaded(session_id, words[0], cwd)
+        args = words[1] if len(words) > 1 else ""
+        note_loaded(session_id, words[0], cwd, args, source="typed")
 
 
 def _wanted(command: str) -> list[str]:

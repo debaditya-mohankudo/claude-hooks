@@ -376,7 +376,8 @@ def _handle_post_tool_use(hook_input: dict) -> dict | None:
     # Before every early return below, so a loaded skill is never missed.
     if tool_name == "Skill" and isinstance(tool_input, dict):
         from hooks import skill_reminder
-        skill_reminder.note_loaded(session_id, tool_input.get("skill", ""), hook_input.get("cwd", ""))
+        skill_reminder.note_loaded(session_id, tool_input.get("skill", ""), hook_input.get("cwd", ""),
+                                   str(tool_input.get("args") or ""), source="tool")
     if tool_name == "WebSearch":
         from src.tools import web_search_cache
         if web_search_cache.record_hook(session_id, tool_input, hook_input.get("tool_response")):
