@@ -27,6 +27,12 @@ resolution checklist; `tasks__check_item` ticks the item if the plan is that
 task's. The viewer also reads `~/.claude/server_memory.sqlite`
 (`CLAUDE_SERVER_MEMORY_DB`).
 
+`tab_bar.py` also draws a red REC timer at the right end of the tab bar while
+`mac mic listen` records. It reads `~/.claude/mic_recording.json`
+(`{pid, started, ends, device}`), written by cli-graph's `mac/groups/mic.py`;
+pinned in `tests/test_kitty_tab_bar.py`. After copying a changed `tab_bar.py` to
+`~/.config/kitty/`, run `kitten @ load-config` twice (task:cd378295).
+
 `kitty.conf` and `tab_bar.py` stay in `kitty/config` (decision: moving them
 gains nothing and adds a third location).
 
