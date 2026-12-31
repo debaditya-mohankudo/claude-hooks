@@ -245,3 +245,11 @@ class TestFailureRecorded:
         r = _run("PreToolUse", {"session_id": "s1"},
                  env={"CLAUDE_HOOKS_TEST_LOG_DB": str(tmp_path / "none.sqlite")}, server="http://127.0.0.1:1")
         assert r.returncode == 0 and r.stdout.decode().strip() == "{}"
+
+
+def test_only_session_start_reports_an_unreachable_server():
+    """task:03557abd: a dead server is otherwise invisible, and only SessionStart comes through here."""
+    dead = "http://127.0.0.1:1"
+    out = json.loads(_run("SessionStart", {"session_id": "test-dead"}, server=dead).stdout)
+    assert "SERVER IS DOWN" in out["systemMessage"]
+    assert json.loads(_run("Stop", {"session_id": "test-dead"}, server=dead).stdout) == {}

@@ -381,3 +381,86 @@ def test_settings_registers_both_events():
     for ev in ("Interrupt", "StopFailure"):
         urls = [h.get("url", "") for g in hooks.get(ev, []) for h in g["hooks"]]
         assert any(u.endswith(f"/hook/{ev}") for u in urls), f"{ev} not registered in settings.json"
+
+
+# --- warnings about missed calls (task:03557abd) ---------------------------------------------
+
+@pytest.fixture
+def fresh_warnings(monkeypatch):
+    monkeypatch.setattr(tool_audit, "_last_warned", {})
+    monkeypatch.setattr(tool_audit, "_last_gap_warning", "")
+
+
+def _write_calls(root, session, calls, entrypoint="cli"):
+    """calls: (tool_use_id, tool_result content or None)."""
+    d = root / "proj"
+    d.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).isoformat()
+    lines = []
+    for tid, result in calls:
+        lines.append({"type": "assistant", "timestamp": ts, "entrypoint": entrypoint,
+                      "message": {"content": [{"type": "tool_use", "id": tid, "name": "Read"}]}})
+        if result is not None:
+            lines.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": tid, "is_error": True, "content": result}]}})
+    (d / f"{session}.jsonl").write_text("\n".join(map(_json.dumps, lines)) + "\n")
+
+
+def test_calls_that_never_ran_are_not_missing(db, tmp_path):
+    tool_audit.record("s1", "Read", {}, "seen")
+    _write_calls(tmp_path / "p", "s1", [
+        ("bad_name", "<tool_use_error>Error: No such tool available: bash.</tool_use_error>"),
+        ("rejected", [{"type": "text", "text": "The user doesn't want to proceed with this tool use."}]),
+        ("ran_and_failed", "Exit code 1")])
+    d = _day(tool_audit.handle_gaps(projects_dir=str(tmp_path / "p"), db=db))
+    assert (d["never_ran"], d["missing"]) == (2, 1)
+
+
+def test_a_client_without_our_hooks_is_unhooked_not_missing(db, tmp_path):
+    tool_audit.record("hooked", "Read", {}, "seen")
+    _write_calls(tmp_path / "p", "oc", [("a", None)], entrypoint="opencode")
+    _write_calls(tmp_path / "p", "hooked", [("b", None)], entrypoint="sdk-cli")   # hooks loaded: a real miss
+    _write_calls(tmp_path / "p", "down", [("c", None)])                           # CLI, server down throughout
+    d = _day(tool_audit.handle_gaps(projects_dir=str(tmp_path / "p"), db=db))
+    assert d["unhooked"] == 1 and d["missing_sessions"] == {"hooked": 1, "down": 1}
+
+
+def test_gap_warning_speaks_once_per_total(db, tmp_path, fresh_warnings):
+    root = tmp_path / "p"
+    tool_audit.record("s1", "Read", {}, "seen")
+    assert tool_audit.gap_warning(str(root), db) == ""
+    _write_calls(root, "s1", [("lost", None)])
+    assert "1 tool call(s)" in tool_audit.gap_warning(str(root), db)
+    assert tool_audit.gap_warning(str(root), db) == ""
+    _write_calls(root, "s1", [("lost", None), ("lost2", None)])
+    assert "2 tool call(s)" in tool_audit.gap_warning(str(root), db)
+
+
+@pytest.mark.parametrize("event", ["PostToolUse", "PostToolUseFailure"])
+def test_post_without_a_pre_row_warns_through_the_server(db, fresh_warnings, event):
+    from fastapi.testclient import TestClient
+    import hooks.server as server
+    def body(tid):
+        return {"tool_name": "Read", "session_id": "real-w", "tool_use_id": tid, "tool_input": {}}
+    with TestClient(server.app) as c:
+        c.post("/hook/PreToolUse", json=body("ok"))
+        assert "systemMessage" not in c.post(f"/hook/{event}", json=body("ok")).json()
+        assert "without its PreToolUse check" in c.post(f"/hook/{event}", json=body("lost")).json()["systemMessage"]
+        assert "systemMessage" not in c.post(f"/hook/{event}", json=body("lost2")).json()     # rate limited
+
+
+def test_missed_pre_warning_is_silent_when_the_db_fails(db, fresh_warnings, monkeypatch):
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(tool_audit, "connect", boom)
+    assert tool_audit.missed_pre_warning("s1", "Read", "t1") == ""
+
+
+def test_session_start_route_returns_the_gap_warning(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    import hooks.server as server
+    from src.tools import file_hash
+    monkeypatch.setattr(file_hash, "snapshot", lambda *a, **k: {})
+    monkeypatch.setattr(tool_audit, "gap_warning", lambda *a, **k: "gap!")
+    with TestClient(server.app) as c:
+        assert c.post("/hook/SessionStart", json={"session_id": "real-s"}).json() == {"systemMessage": "gap!"}

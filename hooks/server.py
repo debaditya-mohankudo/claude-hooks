@@ -267,8 +267,8 @@ async def post_tool_use(request: Request):
 
 
 def _post_tool_use_sync(body: dict):
-    from hooks.dispatcher import _handle_post_tool_use
-    result = _handle_post_tool_use(body)
+    from hooks.dispatcher import _handle_post_tool_use, with_audit_warning
+    result = with_audit_warning(body, _handle_post_tool_use(body))
     try:
         import hooks.server_memory as server_memory
         server_memory.record_tool_from_hook(body)
@@ -280,7 +280,8 @@ def _post_tool_use_sync(body: dict):
 
 @app.post("/hook/PostToolUseFailure")
 async def post_tool_use_failure(request: Request):
-    """PostToolUseFailure hook — writes the is_error=1 outcome row (tool_audit.record_failure), nothing else.
+    """PostToolUseFailure hook — writes the is_error=1 outcome row (tool_audit.record_failure);
+    warns if the call has no Pre row.
 
     Claude Code fires it for a failed call, where PostToolUse does not. A call the user cancels
     fires neither, so it stays in `mac hooks tool_audit --unpaired` (task:da9151fc).
@@ -322,10 +323,10 @@ async def stop(request: Request):
 
 @app.post("/hook/SessionStart")
 async def session_start(request: Request):
-    """SessionStart hook — logs each new or resumed session."""
+    """SessionStart hook — logs each new or resumed session; warns about recent audit gaps."""
     from hooks.dispatcher import _handle_session_start
-    await _run_event(request, "SessionStart", _handle_session_start)
-    return JSONResponse(content={})
+    _, result = await _run_event(request, "SessionStart", _handle_session_start)
+    return JSONResponse(content=result or {})
 
 
 @app.post("/hook/SessionEnd")

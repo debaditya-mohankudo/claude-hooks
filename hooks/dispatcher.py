@@ -332,6 +332,14 @@ def _maybe_context_size_nudge(hook_input: dict, session_id: str) -> dict | None:
     }
 
 
+def with_audit_warning(hook_input: dict, result: dict | None) -> dict | None:
+    """Add a user-visible systemMessage to a Post result when the call has no Pre row (task:03557abd)."""
+    from src.tools import tool_audit
+    warning = tool_audit.missed_pre_warning(hook_input.get("session_id", ""), hook_input.get("tool_name", ""),
+                                            hook_input.get("tool_use_id", ""))
+    return {**(result or {}), "systemMessage": warning} if warning else result
+
+
 def _handle_post_tool_use_failure(hook_input: dict) -> dict | None:
     """PostToolUseFailure: the outcome row with is_error=1 and nothing else (task:da9151fc).
 
@@ -341,7 +349,7 @@ def _handle_post_tool_use_failure(hook_input: dict) -> dict | None:
     from src.tools import tool_audit
     tool_audit.record_failure(hook_input.get("session_id", ""), hook_input.get("tool_name", ""),
                               hook_input.get("error"), hook_input.get("tool_use_id", ""))
-    return None
+    return with_audit_warning(hook_input, None)
 
 
 def _handle_interrupt(hook_input: dict) -> dict | None:
@@ -709,6 +717,11 @@ def _handle_session_start(hook_input: dict) -> dict | None:
         if moved:
             log.warning("SessionStart: %d watched file(s) changed since last session: %s", len(moved),
                         ", ".join(f"{Path(c['path']).name}={c['kind']}" for c in moved))
+        from src.tools import tool_audit
+        warning = tool_audit.gap_warning()
+        if warning:
+            log.warning("SessionStart: %s", warning)
+            return {"systemMessage": warning}
     return None
 
 

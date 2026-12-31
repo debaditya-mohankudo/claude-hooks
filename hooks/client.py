@@ -117,4 +117,10 @@ try:
         raise
 except Exception as exc:
     print(f"claude-hooks: server unreachable for {EVENT}, failing open ({exc})", file=sys.stderr)
-    print("{}")
+    # The only event still sent from here, so the one place a dead server can be reported (task:03557abd).
+    if EVENT == "SessionStart" and _failure_kind(exc) == "unreachable":
+        print(json.dumps({"systemMessage": "claude-hooks: THE HOOK SERVER IS DOWN. No memory or context is injected, "
+                                           "and tool calls are not audited or gated. "
+                                           "Check `launchctl list | grep claude-hooks`."}))
+    else:
+        print("{}")

@@ -345,8 +345,20 @@ def handle_find(search: str = "", tool: str = "", since: str = "", session: str 
     return {"count": len(rows), "rows": [dict(r) for r in rows]}
 
 
+# Tool results Claude Code writes for a call it never started, so no PreToolUse was due
+# (task:03557abd): a bad tool name or unparseable input, and a call the user rejected or stopped.
+_NEVER_RAN = ("<tool_use_error>", "The user doesn't want to ")
+
+
+def _result_text(content) -> str:
+    if isinstance(content, list):
+        return next((str(b.get("text") or "") for b in content if isinstance(b, dict)), "")
+    return str(content or "")
+
+
 def _transcript_calls(projects: Path, since_epoch: float):
-    """Yield (session_id, tool_use_id, local day, UTC 'YYYY-MM-DD HH:MM:SS') for each main-thread tool_use in transcripts.
+    """Yield (session_id, tool_use_id, local day, UTC 'YYYY-MM-DD HH:MM:SS', never_ran, entrypoint)
+    for each main-thread tool_use in transcripts.
 
     Only top-level <project>/<session>.jsonl files are read: subagent transcripts live in a
     subdirectory and sidechain lines are skipped, since those calls need not reach PreToolUse
@@ -354,21 +366,27 @@ def _transcript_calls(projects: Path, since_epoch: float):
     """
     from datetime import datetime, timezone
     for f in projects.glob("*/*.jsonl"):
+        calls, never_ran = [], set()
         try:
             if f.stat().st_mtime < since_epoch or f.stem.startswith(TEST_PREFIXES):
                 continue
             with open(f, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if '"tool_use"' not in line:
+                    is_call = '"tool_use"' in line
+                    if not is_call and not ('"tool_result"' in line and any(m in line for m in _NEVER_RAN)):
                         continue
                     try:
                         o = json.loads(line)
                     except ValueError:
                         continue
-                    if o.get("isSidechain") or o.get("type") != "assistant":
-                        continue
                     content = (o.get("message") or {}).get("content")
                     if not isinstance(content, list):
+                        continue
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error") \
+                                and _result_text(b.get("content")).startswith(_NEVER_RAN):
+                            never_ran.add(b.get("tool_use_id"))
+                    if o.get("isSidechain") or o.get("type") != "assistant":
                         continue
                     ts = str(o.get("timestamp") or "")
                     try:
@@ -376,11 +394,12 @@ def _transcript_calls(projects: Path, since_epoch: float):
                     except ValueError:
                         continue
                     day, utc = when.astimezone().strftime("%Y-%m-%d"), when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-                    for b in content:
-                        if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id"):
-                            yield f.stem, b["id"], day, utc
+                    calls += [(b["id"], day, utc, o.get("entrypoint") or "") for b in content
+                              if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id")]
         except OSError:
-            continue
+            pass
+        for tid, day, utc, entrypoint in calls:
+            yield f.stem, tid, day, utc, tid in never_ran, entrypoint
 
 
 def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", db=None) -> dict:
@@ -395,6 +414,10 @@ def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", 
     missing:        tool_use ids in the session transcript with no Pre row, i.e. calls the audit
                     never saw (server down, hook timeout, write failure). Main-thread calls of
                     non-test sessions made after the audit's first row only.
+    never_ran:      ids with no Pre row that Claude Code never started (rejected by the user, unknown
+                    tool, unparseable input). Expected, not a fault (task:03557abd).
+    unhooked:       ids from a session not started by the `claude` CLI (OpenCode, `claude -p`) with no
+                    audited call at all: that client does not load these hooks, so no gate ran either.
 
     Args:
         since: Local date "YYYY-MM-DD" (default: today). Bounds the transcript scan.
@@ -411,7 +434,7 @@ def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", 
 
     def day(d):
         return days.setdefault(d, {"unpaired": 0, "unpaired_sessions": {}, "write_failures": 0,
-                                   "missing": 0, "missing_sessions": {}})
+                                   "missing": 0, "missing_sessions": {}, "never_ran": 0, "unhooked": 0})
 
     base = Path(db).parent if db else default_db().parent
     conn = connect(db)
@@ -442,9 +465,15 @@ def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", 
         pass
 
     root = Path(projects_dir) if projects_dir else Path.home() / ".claude" / "projects"
-    for sid, tid, d, utc in _transcript_calls(root, start.timestamp()):
+    for sid, tid, d, utc, never_ran, entrypoint in _transcript_calls(root, start.timestamp()):
         # Calls made before the audit's first row predate the audit; they are not gaps.
-        if d >= since[:10] and utc >= first and tid not in audited.get(sid, ()):
+        if d < since[:10] or utc < first or tid in audited.get(sid, ()):
+            continue
+        if never_ran:
+            day(d)["never_ran"] += 1
+        elif entrypoint not in ("", "cli") and sid not in audited:
+            day(d)["unhooked"] += 1
+        else:
             day(d)["missing"] += 1
             day(d)["missing_sessions"][sid] = day(d)["missing_sessions"].get(sid, 0) + 1
 
@@ -452,6 +481,69 @@ def handle_gaps(since: str = "", min_unpaired: int = 5, projects_dir: str = "", 
     for d in sorted(days, reverse=True):
         r = days[d]
         out.append({"day": d, "unpaired": r["unpaired"], "write_failures": r["write_failures"], "missing": r["missing"],
+                    "never_ran": r["never_ran"], "unhooked": r["unhooked"],
                     "unpaired_sessions": {k: v for k, v in r["unpaired_sessions"].items() if v >= min_unpaired},
                     "missing_sessions": r["missing_sessions"]})
     return {"since": since[:10], "days": out}
+
+
+_WARN_EVERY_S = 600
+_last_warned: dict[str, float] = {}      # session id -> monotonic time of its last missed_pre_warning
+_last_gap_warning = ""
+
+
+def missed_pre_warning(session_id: str, tool: str, tool_use_id: str, db=None) -> str:
+    """A warning if a call that has finished has no Pre row, else "". Never raises.
+
+    PostToolUse(Failure) fires only for a call that ran, so a missing row means PreToolUse timed
+    out, hit a restarting server or could not write: no gate checked the call. At most one
+    warning per session every _WARN_EVERY_S. While the server is down this cannot run;
+    gap_warning() and client.py cover that (task:03557abd).
+    """
+    if not tool or not tool_use_id or not session_id or session_id.startswith(TEST_PREFIXES):
+        return ""
+    try:
+        conn = connect(db)
+        try:
+            if conn.execute("SELECT 1 FROM tool_audit WHERE session_id = ? AND tool_use_id = ? LIMIT 1",
+                            (session_id, tool_use_id)).fetchone():
+                return ""
+        finally:
+            conn.close()
+        from src.logger import get_logger
+        get_logger(__name__).warning("tool_audit: %s %s ran without a Pre row, session=%s",
+                                     tool, tool_use_id, session_id[:8])
+        import time
+        now = time.monotonic()
+        if now - _last_warned.get(session_id, float("-inf")) < _WARN_EVERY_S:
+            return ""
+        _last_warned[session_id] = now
+        return (f"claude-hooks: this {tool} call ran without its PreToolUse check, so it was not "
+                "audited or gated. See `mac hooks audit_gaps`.")
+    except Exception as exc:
+        _note_failure("missed_pre_warning", exc, session_id, tool_use_id, db)
+        return ""
+
+
+def gap_warning(projects_dir: str = "", db=None) -> str:
+    """A warning if calls since yesterday were missed or audit writes failed, else "". Never raises.
+
+    The same totals are reported once per server process, not at every session start.
+    """
+    global _last_gap_warning
+    try:
+        from datetime import date, timedelta
+        days = handle_gaps(since=(date.today() - timedelta(days=1)).isoformat(),
+                           projects_dir=projects_dir, db=db)["days"]
+        missing, failed = sum(d["missing"] for d in days), sum(d["write_failures"] for d in days)
+        if not missing and not failed:
+            return ""
+        text = (f"claude-hooks: since yesterday {missing} tool call(s) ran without being audited or gated "
+                f"and {failed} audit write(s) failed. See `mac hooks audit_gaps`.")
+        if text == _last_gap_warning:
+            return ""
+        _last_gap_warning = text
+        return text
+    except Exception as exc:
+        _note_failure("gap_warning", exc, db=db)
+        return ""
